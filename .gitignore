@@ -1,0 +1,6 @@
+# Compiled macOS bundles & binaries
+*.app/
+AntigravityQuotaHUD
+.DS_Store
+*.swp
+*~
