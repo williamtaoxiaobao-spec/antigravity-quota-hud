@@ -349,7 +349,7 @@ final class QuotaViewModel: ObservableObject {
     @Published var updatedAt: String = "--:--:--"
     @Published var errorMessage: String? = nil
     @Published var isLoading: Bool = false
-    @Published var isCompact: Bool = false
+    @Published var isCompact: Bool = UserDefaults.standard.bool(forKey: "QuotaHUD_IsCompact")
     @Published var showEffectiveCap: Bool = false
 
     var onStatusSummaryChanged: ((String) -> Void)?
@@ -357,6 +357,9 @@ final class QuotaViewModel: ObservableObject {
     private var timer: Timer?
 
     func startPolling() {
+        if let forceCompact = ProcessInfo.processInfo.environment["QUOTA_HUD_START_COMPACT"] {
+            isCompact = (forceCompact == "1")
+        }
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 45.0, repeats: true) { [weak self] _ in
@@ -366,6 +369,7 @@ final class QuotaViewModel: ObservableObject {
 
     func toggleCompact() {
         isCompact.toggle()
+        UserDefaults.standard.set(isCompact, forKey: "QuotaHUD_IsCompact")
         onModeChanged?(isCompact)
     }
 
@@ -460,15 +464,17 @@ struct HUDIconButtonStyle: ButtonStyle {
 struct HeaderIconButton: View {
     let systemName: String
     let helpText: String
+    var buttonSize: CGFloat = 24
+    var iconSize: CGFloat = 11
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(.white.opacity(0.88))
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.white.opacity(0.09)))
+                .font(.system(size: iconSize, weight: .bold))
+                .foregroundColor(.white.opacity(0.90))
+                .frame(width: buttonSize, height: buttonSize)
+                .background(Circle().fill(Color.white.opacity(0.10)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(HUDIconButtonStyle())
@@ -564,38 +570,54 @@ struct QuotaDashboardView: View {
     }
 
     private var compactCapsule: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 14) {
             Circle()
                 .fill(vm.errorMessage == nil ? Color(red: 0.20, green: 0.86, blue: 0.56) : Color.orange)
-                .frame(width: 7, height: 7)
+                .frame(width: 11, height: 11)
 
             ForEach(vm.pools) { pool in
-                HStack(spacing: 5) {
+                HStack(spacing: 8) {
                     RingGauge(
                         fraction: pool.minFraction,
-                        size: 22,
-                        lineWidth: 2.8,
-                        centerText: pool.minPercent.map { "\($0)" } ?? "-"
+                        size: 34,
+                        lineWidth: 4.5,
+                        centerText: ""
                     )
                     Text(pool.key == "shared_gemini_main" ? "Gemini" : "Claude")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(.white.opacity(0.95))
+                        .fixedSize()
+                    Text(pool.minPercent.map { "\($0)%" } ?? "--")
+                        .font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .foregroundColor(quotaColor(pool.minFraction))
+                        .monospacedDigit()
+                        .fixedSize()
                 }
             }
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
-            HeaderIconButton(systemName: "arrow.clockwise", helpText: "立即刷新额度") {
+            HeaderIconButton(
+                systemName: "arrow.clockwise",
+                helpText: "立即刷新额度",
+                buttonSize: 34,
+                iconSize: 16
+            ) {
                 vm.refresh()
             }
-            HeaderIconButton(systemName: "chevron.down", helpText: "展开完整仪表盘") {
+            HeaderIconButton(
+                systemName: "chevron.down",
+                helpText: "展开完整仪表盘",
+                buttonSize: 34,
+                iconSize: 16
+            ) {
                 vm.toggleCompact()
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(width: 280, height: 42)
-        .background(glassBackground(cornerRadius: 21))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .fixedSize(horizontal: true, vertical: true)
+        .background(glassBackground(cornerRadius: 32))
     }
 
     private var expandedDashboard: some View {
@@ -986,8 +1008,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyTopRightAnchor(maxX: CGFloat, maxY: CGFloat, animated: Bool) {
         panel.contentView?.layoutSubtreeIfNeeded()
         let fitting = panel.contentView?.fittingSize ?? NSSize(width: 364, height: 460)
-        let w = max(fitting.width, vm.isCompact ? 280 : 364)
-        let h = max(fitting.height, vm.isCompact ? 42 : 180)
+        let w = max(fitting.width, vm.isCompact ? 320 : 364)
+        let h = max(fitting.height, vm.isCompact ? 58 : 180)
 
         var x = maxX - w
         var y = maxY - h
