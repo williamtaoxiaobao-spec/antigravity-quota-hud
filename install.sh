@@ -20,10 +20,16 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <string>${PLIST_LABEL}</string>
   <key>CFBundleName</key>
   <string>AntigravityQuotaHUD</string>
+  <key>CFBundleDisplayName</key>
+  <string>AntigravityQuotaHUD</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>1.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>2</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
@@ -33,6 +39,7 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
 EOF
 
 swiftc -O -swift-version 5 "$ROOT_DIR/QuotaHUD.swift" -o "$APP_DIR/Contents/MacOS/AntigravityQuotaHUD"
+codesign --force --deep --sign - "$APP_DIR"
 
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST_PATH" <<EOF
@@ -44,7 +51,9 @@ cat > "$PLIST_PATH" <<EOF
   <string>${PLIST_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${APP_DIR}/Contents/MacOS/AntigravityQuotaHUD</string>
+    <string>/usr/bin/open</string>
+    <string>-a</string>
+    <string>${APP_DIR}</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -52,18 +61,12 @@ cat > "$PLIST_PATH" <<EOF
   <false/>
   <key>ProcessType</key>
   <string>Interactive</string>
-  <key>StandardOutPath</key>
-  <string>${HOME}/Library/Logs/antigravity-quota-hud.log</string>
-  <key>StandardErrorPath</key>
-  <string>${HOME}/Library/Logs/antigravity-quota-hud.log</string>
 </dict>
 </plist>
 EOF
 
 pkill -x AntigravityQuotaHUD 2>/dev/null || true
-launchctl bootout "gui/$(id -u)/${PLIST_LABEL}" 2>/dev/null || true
-if ! launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null; then
-  nohup "$APP_DIR/Contents/MacOS/AntigravityQuotaHUD" >/dev/null 2>&1 &
-fi
+sleep 0.3
+open -a "$APP_DIR"
 
-echo "✅ 安装完成！右上角悬浮仪表盘与系统菜单栏 (⚡) 已启动，并已配置开机登录自启。"
+echo "✅ 安装完成！已通过 macOS LaunchServices 正式注册并启动右上角悬浮仪表盘。"

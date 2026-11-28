@@ -60,7 +60,7 @@ final class LoopbackTLSDelegate: NSObject, URLSessionDelegate, Sendable {
     }
 }
 
-// MARK: - Pure Swift Local Antigravity LanguageServer Client (Zero External Dependencies)
+// MARK: - Pure Swift Local Antigravity LanguageServer Client
 
 enum AntigravityLocalClient {
     struct DaemonHub {
@@ -224,7 +224,6 @@ enum AntigravityLocalClient {
             tierName = pName
         }
 
-        // 1. Parse Shared Quota Pools
         var pools: [PoolItem] = []
         let responseObj = (quotaSummaryRoot?["response"] as? [String: Any]) ?? quotaSummaryRoot
         let rawGroups = (responseObj?["groups"] as? [[String: Any]]) ?? []
@@ -263,7 +262,6 @@ enum AntigravityLocalClient {
             ))
         }
 
-        // 2. Parse Per-Model Quotas (deduplicated by base product)
         let cascade = (userStatus["cascadeModelConfigData"] as? [String: Any]) ?? [:]
         let rawConfigs = (cascade["clientModelConfigs"] as? [[String: Any]]) ?? []
         var seenProducts: [String: Int] = [:]
@@ -451,6 +449,33 @@ struct RingGauge: View {
     }
 }
 
+struct HUDIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.90 : 1.0)
+            .opacity(configuration.isPressed ? 0.75 : 1.0)
+    }
+}
+
+struct HeaderIconButton: View {
+    let systemName: String
+    let helpText: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white.opacity(0.88))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white.opacity(0.09)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HUDIconButtonStyle())
+        .help(helpText)
+    }
+}
+
 struct PoolCardView: View {
     let pool: PoolItem
 
@@ -539,7 +564,7 @@ struct QuotaDashboardView: View {
     }
 
     private var compactCapsule: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Circle()
                 .fill(vm.errorMessage == nil ? Color(red: 0.20, green: 0.86, blue: 0.56) : Color.orange)
                 .frame(width: 7, height: 7)
@@ -560,29 +585,22 @@ struct QuotaDashboardView: View {
 
             Spacer(minLength: 2)
 
-            Button(action: { vm.refresh() }) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.75))
+            HeaderIconButton(systemName: "arrow.clockwise", helpText: "立即刷新额度") {
+                vm.refresh()
             }
-            .buttonStyle(.plain)
-
-            Button(action: { vm.toggleCompact() }) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.85))
+            HeaderIconButton(systemName: "chevron.down", helpText: "展开完整仪表盘") {
+                vm.toggleCompact()
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .frame(width: 268, height: 40)
-        .background(glassBackground(cornerRadius: 20))
+        .frame(width: 280, height: 42)
+        .background(glassBackground(cornerRadius: 21))
     }
 
     private var expandedDashboard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(vm.errorMessage == nil ? Color(red: 0.22, green: 0.88, blue: 0.58) : Color.orange)
                     .frame(width: 8, height: 8)
@@ -597,45 +615,40 @@ struct QuotaDashboardView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(Color(red: 0.25, green: 0.55, blue: 0.95).opacity(0.25)))
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 Button(action: { vm.showEffectiveCap.toggle() }) {
                     Text(vm.showEffectiveCap ? "有效上限" : "单模型")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.75))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                        .foregroundColor(.white.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help("切换显示『单模型窗口余量』或『叠加7天池后的实际可用上限』")
 
-                Button(action: { vm.refresh() }) {
-                    Image(systemName: vm.isLoading ? "ellipsis" : "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.78))
-                        .frame(width: 20, height: 20)
+                HeaderIconButton(
+                    systemName: vm.isLoading ? "ellipsis" : "arrow.clockwise",
+                    helpText: "立即刷新"
+                ) {
+                    vm.refresh()
                 }
-                .buttonStyle(.plain)
-                .help("立即刷新")
 
-                Button(action: { vm.toggleCompact() }) {
-                    Image(systemName: "minus")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white.opacity(0.78))
-                        .frame(width: 20, height: 20)
+                HeaderIconButton(
+                    systemName: "minus",
+                    helpText: "折叠为右上角迷你胶囊"
+                ) {
+                    vm.toggleCompact()
                 }
-                .buttonStyle(.plain)
-                .help("折叠为右上角迷你胶囊")
 
-                Button(action: onCloseToMenuBar) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(.white.opacity(0.60))
-                        .frame(width: 20, height: 20)
+                HeaderIconButton(
+                    systemName: "xmark",
+                    helpText: "收起至系统菜单栏（点击菜单栏 ⚡ 图标可随时重新打开）"
+                ) {
+                    onCloseToMenuBar()
                 }
-                .buttonStyle(.plain)
-                .help("收起至系统菜单栏（点击菜单栏 ⚡ 图标可随时重新打开）")
             }
 
             if let err = vm.errorMessage {
@@ -712,15 +725,16 @@ struct QuotaDashboardView: View {
                     let displayMail = vm.revealEmail ? vm.rawEmail : vm.maskedEmail
                     Text(displayMail.isEmpty ? "Antigravity Local Host" : displayMail)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.white.opacity(0.42))
+                        .foregroundColor(.white.opacity(0.46))
                         .lineLimit(1)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("点击切换邮箱脱敏/完整显示")
 
                 Spacer()
-                Text("更新 \(vm.updatedAt)")
-                    .font(.system(size: 9.5, design: .monospaced))
+                Text("可按住任意处拖动 · 更新 \(vm.updatedAt)")
+                    .font(.system(size: 9.2, design: .monospaced))
                     .foregroundColor(.white.opacity(0.42))
             }
             .padding(.top, 2)
@@ -732,7 +746,7 @@ struct QuotaDashboardView: View {
 
     private func glassBackground(cornerRadius: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.88))
+            .fill(Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.90))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(
@@ -747,12 +761,77 @@ struct QuotaDashboardView: View {
     }
 }
 
-// MARK: - Window & App Lifecycle
+// MARK: - First-Mouse Interactive HostingView & Smooth-Drag Floating Panel
+
+final class InteractiveHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
 
 final class FloatingQuotaPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    var onUserDraggedWindow: ((NSRect) -> Void)?
+    private var mouseDownScreenPoint: NSPoint?
+    private var mouseDownWindowOrigin: NSPoint?
+    private var didDragBeyondThreshold = false
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            mouseDownScreenPoint = NSEvent.mouseLocation
+            mouseDownWindowOrigin = frame.origin
+            didDragBeyondThreshold = false
+            super.sendEvent(event)
+
+        case .leftMouseDragged:
+            if let startMouse = mouseDownScreenPoint, let startOrigin = mouseDownWindowOrigin {
+                let cur = NSEvent.mouseLocation
+                let dx = cur.x - startMouse.x
+                let dy = cur.y - startMouse.y
+                if didDragBeyondThreshold || hypot(dx, dy) > 3.5 {
+                    didDragBeyondThreshold = true
+                    let nextOrigin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
+                    setFrameOrigin(nextOrigin)
+                    onUserDraggedWindow?(frame)
+                    return
+                }
+            }
+            super.sendEvent(event)
+
+        case .leftMouseUp:
+            let wasDragging = didDragBeyondThreshold
+            mouseDownScreenPoint = nil
+            mouseDownWindowOrigin = nil
+            didDragBeyondThreshold = false
+            if wasDragging {
+                // Cancel any pressed highlight inside SwiftUI without firing button action
+                if let cancelEvent = NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: NSPoint(x: -1000, y: -1000),
+                    modifierFlags: [],
+                    timestamp: event.timestamp,
+                    windowNumber: windowNumber,
+                    context: nil,
+                    eventNumber: event.eventNumber,
+                    clickCount: 0,
+                    pressure: 0
+                ) {
+                    super.sendEvent(cancelEvent)
+                }
+                return
+            }
+            super.sendEvent(event)
+
+        default:
+            super.sendEvent(event)
+        }
+    }
 }
+
+// MARK: - App Lifecycle
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -761,13 +840,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     let snapshotOutputPath: String? = ProcessInfo.processInfo.environment["QUOTA_HUD_SNAPSHOT"]
 
+    private let kAnchorMaxX = "QuotaHUD_AnchorMaxX"
+    private let kAnchorMaxY = "QuotaHUD_AnchorMaxY"
+    private let kHasCustomAnchor = "QuotaHUD_HasCustomAnchor"
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
         setupFloatingPanel()
 
         vm.onStatusSummaryChanged = { [weak self] text in
             self?.statusItem.button?.title = text
-            self?.repositionPreservingTopRight()
+            self?.resizeKeepingCurrentTopRightAnchor(animated: false)
             if let snapPath = self?.snapshotOutputPath {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     self?.exportSnapshotAndExit(to: snapPath)
@@ -775,10 +858,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         vm.onModeChanged = { [weak self] _ in
-            self?.repositionPreservingTopRight()
+            self?.resizeKeepingCurrentTopRightAnchor(animated: true)
         }
 
         vm.startPolling()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+        return true
     }
 
     private func setupStatusItem() {
@@ -814,11 +904,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePanelVisibility() {
-        if panel.isVisible { panel.orderOut(nil) } else { panel.makeKeyAndOrderFront(nil) }
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     @objc private func toggleCompactFromMenu() {
-        if !panel.isVisible { panel.makeKeyAndOrderFront(nil) }
+        if !panel.isVisible { panel.orderFrontRegardless() }
         vm.toggleCompact()
     }
 
@@ -829,7 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rootView = QuotaDashboardView(vm: vm, onCloseToMenuBar: { [weak self] in
             self?.panel.orderOut(nil)
         })
-        let hosting = NSHostingView(rootView: rootView)
+        let hosting = InteractiveHostingView(rootView: rootView)
         hosting.sizingOptions = [.intrinsicContentSize]
 
         panel = FloatingQuotaPanel(
@@ -841,38 +935,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = false
+        panel.acceptsMouseMovedEvents = true
+        panel.becomesKeyOnlyIfNeeded = false
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = hosting
 
-        resetTopRightPosition()
+        panel.onUserDraggedWindow = { [weak self] newFrame in
+            guard let self = self else { return }
+            UserDefaults.standard.set(true, forKey: self.kHasCustomAnchor)
+            UserDefaults.standard.set(Double(newFrame.maxX), forKey: self.kAnchorMaxX)
+            UserDefaults.standard.set(Double(newFrame.maxY), forKey: self.kAnchorMaxY)
+        }
+
+        if UserDefaults.standard.bool(forKey: kHasCustomAnchor) {
+            let maxX = CGFloat(UserDefaults.standard.double(forKey: kAnchorMaxX))
+            let maxY = CGFloat(UserDefaults.standard.double(forKey: kAnchorMaxY))
+            applyTopRightAnchor(maxX: maxX, maxY: maxY, animated: false)
+        } else {
+            resetTopRightPosition()
+        }
         panel.orderFrontRegardless()
     }
 
     @objc private func resetTopRightPosition() {
+        UserDefaults.standard.set(false, forKey: kHasCustomAnchor)
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let vf = screen.visibleFrame
-        panel.contentView?.layoutSubtreeIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 364, height: 460)
-        let w = max(fitting.width, vm.isCompact ? 268 : 364)
-        let h = max(fitting.height, vm.isCompact ? 40 : 200)
-        let x = vf.maxX - w - 16
-        let y = vf.maxY - h - 12
-        panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: false)
+        applyTopRightAnchor(maxX: vf.maxX - 16, maxY: vf.maxY - 12, animated: true)
     }
 
-    private func repositionPreservingTopRight() {
+    private func resizeKeepingCurrentTopRightAnchor(animated: Bool) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
             guard let self = self else { return }
-            let oldMaxX = self.panel.frame.maxX
-            let oldMaxY = self.panel.frame.maxY
-            self.panel.contentView?.layoutSubtreeIfNeeded()
-            let fitting = self.panel.contentView?.fittingSize ?? NSSize(width: 364, height: 420)
-            let w = fitting.width
-            let h = fitting.height
-            self.panel.setFrame(NSRect(x: oldMaxX - w, y: oldMaxY - h, width: w, height: h), display: true, animate: true)
+            let anchorX: CGFloat
+            let anchorY: CGFloat
+            if UserDefaults.standard.bool(forKey: self.kHasCustomAnchor) {
+                anchorX = CGFloat(UserDefaults.standard.double(forKey: self.kAnchorMaxX))
+                anchorY = CGFloat(UserDefaults.standard.double(forKey: self.kAnchorMaxY))
+            } else {
+                anchorX = self.panel.frame.maxX
+                anchorY = self.panel.frame.maxY
+            }
+            self.applyTopRightAnchor(maxX: anchorX, maxY: anchorY, animated: animated)
         }
+    }
+
+    private func applyTopRightAnchor(maxX: CGFloat, maxY: CGFloat, animated: Bool) {
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 364, height: 460)
+        let w = max(fitting.width, vm.isCompact ? 280 : 364)
+        let h = max(fitting.height, vm.isCompact ? 42 : 180)
+
+        var x = maxX - w
+        var y = maxY - h
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let vf = screen.visibleFrame
+            x = min(max(x, vf.minX + 8), vf.maxX - w - 8)
+            y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
+        }
+        panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: animated)
     }
 
     private func exportSnapshotAndExit(to path: String) {
