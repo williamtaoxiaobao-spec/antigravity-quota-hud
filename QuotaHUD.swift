@@ -268,7 +268,7 @@ enum AntigravityLocalClient {
         let codexStandaloneRunning = !codexViaMCP && isStandaloneCodexRunning()
         let codexRunning = codexViaMCP || codexStandaloneRunning
         if codexStandaloneRunning && codexActionLabel == nil {
-            codexActionLabel = "终端编码中"
+            codexActionLabel = "太极云剑"
         }
 
         var agyRunning = false
@@ -295,7 +295,7 @@ enum AntigravityLocalClient {
             if let active = runningMatch {
                 agyRunning = true
                 agyTaskTitle = active.title
-                agyActionLabel = "思考规划"
+                agyActionLabel = "拦拿画圆"
                 if active.stepCount > 0,
                    let stepRes = try? await callRPC(
                     hub: hub,
@@ -368,13 +368,13 @@ enum AntigravityLocalClient {
 
     private static func friendlyStepAction(_ stepType: String) -> String {
         switch stepType {
-        case "CORTEX_STEP_TYPE_RUN_COMMAND": return "执行命令"
-        case "CORTEX_STEP_TYPE_CODE_ACTION": return "编写代码"
-        case "CORTEX_STEP_TYPE_VIEW_FILE": return "阅读文件"
-        case "CORTEX_STEP_TYPE_PLANNER_RESPONSE": return "分析规划"
-        case "CORTEX_STEP_TYPE_SEARCH_WEB": return "检索资料"
-        case "CORTEX_STEP_TYPE_MCP_TOOL": return "调用 MCP"
-        default: return "执行任务"
+        case "CORTEX_STEP_TYPE_RUN_COMMAND": return "中平长扎"
+        case "CORTEX_STEP_TYPE_CODE_ACTION": return "青龙献爪"
+        case "CORTEX_STEP_TYPE_VIEW_FILE": return "怀中抱月"
+        case "CORTEX_STEP_TYPE_PLANNER_RESPONSE": return "拦拿画圆"
+        case "CORTEX_STEP_TYPE_SEARCH_WEB": return "拨草寻蛇"
+        case "CORTEX_STEP_TYPE_MCP_TOOL": return "飞枪传书"
+        default: return "六合中平枪"
         }
     }
 
@@ -1340,8 +1340,8 @@ struct LiveCollabCardView: View {
                 aiFighterCard(
                     title: "Antigravity",
                     subtitle: act.agyRunning
-                        ? "\(act.agyModelShort ?? "运行中") · \(act.agyActionLabel ?? "耍枪中")"
-                        : "主控台 · 待命",
+                        ? "\(act.agyModelShort ?? "六合枪") · \(act.agyActionLabel ?? "中平长扎")"
+                        : "持枪待命",
                     active: act.agyRunning,
                     accent: Color(red: 0.36, green: 0.74, blue: 1.0),
                     isSpear: true
@@ -1357,8 +1357,8 @@ struct LiveCollabCardView: View {
                 aiFighterCard(
                     title: "Codex",
                     subtitle: act.codexRunning
-                        ? "\(act.codexActionLabel ?? "耍剑编码")\(act.codexWorktree ? " · WT" : "")"
-                        : (act.mcpConfigured ? "代码引擎 · 就绪" : "未接入 MCP"),
+                        ? "\(act.codexActionLabel ?? "太极云剑")\(act.codexWorktree ? " · 抄水" : "")"
+                        : (act.mcpConfigured ? "负剑待命" : "未接入 MCP"),
                     active: act.codexRunning,
                     accent: Color(red: 0.22, green: 0.90, blue: 0.70),
                     isSpear: false
