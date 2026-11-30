@@ -40,9 +40,76 @@ struct QuotaSnapshot {
     let updatedAt: String
     let pools: [PoolItem]
     let models: [ModelQuotaItem]
+    let aliasToModelName: [String: String]
 }
 
-// MARK: - Loopback-Only TLS Delegate (127.0.0.1 LanguageServer self-signed cert)
+enum CollabMode: Equatable {
+    case collaborating   // Antigravity calling Codex via MCP
+    case antigravityBusy // Antigravity working solo
+    case codexBusy       // Codex working standalone
+    case idle            // Both ready
+}
+
+struct LiveActivitySnapshot {
+    let mode: CollabMode
+    let agyRunning: Bool
+    let agyModelShort: String?
+    let agyActionLabel: String?
+    let agyTaskTitle: String?
+    let codexRunning: Bool
+    let codexViaMCP: Bool
+    let codexActionLabel: String?
+    let codexTaskSummary: String?
+    let codexRepo: String?
+    let codexWorktree: Bool
+    let mcpConfigured: Bool
+    let lastHandoff: String?
+
+    static let initial = LiveActivitySnapshot(
+        mode: .idle,
+        agyRunning: false,
+        agyModelShort: nil,
+        agyActionLabel: nil,
+        agyTaskTitle: nil,
+        codexRunning: false,
+        codexViaMCP: false,
+        codexActionLabel: nil,
+        codexTaskSummary: nil,
+        codexRepo: nil,
+        codexWorktree: false,
+        mcpConfigured: false,
+        lastHandoff: nil
+    )
+
+    var compactBadgeText: String {
+        switch mode {
+        case .collaborating:
+            return "AGY⇄Codex"
+        case .antigravityBusy:
+            if let m = agyModelShort, !m.isEmpty { return m }
+            return "AGY 干活中"
+        case .codexBusy:
+            return "Codex 干活中"
+        case .idle:
+            return "待命"
+        }
+    }
+
+    var badgeColor: Color {
+        switch mode {
+        case .collaborating:
+            return Color(red: 0.66, green: 0.45, blue: 0.98) // 协同紫
+        case .antigravityBusy:
+            return Color(red: 0.25, green: 0.68, blue: 1.0)  // 科技蓝
+        case .codexBusy:
+            return Color(red: 0.20, green: 0.86, blue: 0.68) // 翡翠青
+        case .idle:
+            return Color(red: 0.22, green: 0.84, blue: 0.56) // 翠绿
+        }
+    }
+}
+
+// MARK: - Loopback-Only TLS Delegate
 
 final class LoopbackTLSDelegate: NSObject, URLSessionDelegate, Sendable {
     func urlSession(
@@ -60,7 +127,7 @@ final class LoopbackTLSDelegate: NSObject, URLSessionDelegate, Sendable {
     }
 }
 
-// MARK: - Pure Swift Local Antigravity LanguageServer Client
+// MARK: - Pure Swift Local Antigravity & Codex Telemetry Client
 
 enum AntigravityLocalClient {
     struct DaemonHub {
@@ -72,8 +139,8 @@ enum AntigravityLocalClient {
 
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 8.0
-        cfg.timeoutIntervalForResource = 12.0
+        cfg.timeoutIntervalForRequest = 6.0
+        cfg.timeoutIntervalForResource = 10.0
         return URLSession(configuration: cfg, delegate: LoopbackTLSDelegate(), delegateQueue: nil)
     }()
 
@@ -117,7 +184,7 @@ enum AntigravityLocalClient {
         return hubs.sorted { $0.mtime > $1.mtime }
     }
 
-    private static func callRPC(hub: DaemonHub, method: String) async throws -> [String: Any] {
+    private static func callRPC(hub: DaemonHub, method: String, body: [String: Any] = [:]) async throws -> [String: Any] {
         guard let url = URL(string: "\(hub.origin)/exa.language_server_pb.LanguageServerService/\(method)") else {
             throw URLError(.badURL)
         }
@@ -126,7 +193,7 @@ enum AntigravityLocalClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("1", forHTTPHeaderField: "Connect-Protocol-Version")
         req.setValue(hub.csrfToken, forHTTPHeaderField: "x-codeium-csrf-token")
-        req.httpBody = Data("{}".utf8)
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
@@ -159,6 +226,166 @@ enum AntigravityLocalClient {
             }
         }
         throw lastError ?? URLError(.cannotConnectToHost)
+    }
+
+    static func fetchLiveActivity(aliasMap: [String: String]) async -> LiveActivitySnapshot {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+
+        // 1. Check Codex MCP configuration & real-time bridge state
+        let mcpConfigPath = home.appendingPathComponent(".gemini/config/mcp_config.json")
+        var mcpConfigured = false
+        if let d = try? Data(contentsOf: mcpConfigPath),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           let servers = j["mcpServers"] as? [String: Any],
+           servers["codex"] != nil {
+            mcpConfigured = true
+        }
+
+        let bridgeStatePath = home.appendingPathComponent(".gemini/config/mcp-servers/codex-bridge/live_state.json")
+        var codexViaMCP = false
+        var codexActionLabel: String? = nil
+        var codexTaskSummary: String? = nil
+        var codexRepo: String? = nil
+        var codexWorktree = false
+        var lastHandoff: String? = nil
+
+        if let d = try? Data(contentsOf: bridgeStatePath),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            lastHandoff = j["lastHandoff"] as? String
+            let active = (j["active"] as? Bool) ?? false
+            let pidNum = (j["pid"] as? Int) ?? 0
+            let startedMs = (j["startedAtMs"] as? Double) ?? 0
+            let ageSec = (Date().timeIntervalSince1970 * 1000.0 - startedMs) / 1000.0
+            let alive = pidNum > 0 && kill(Int32(pidNum), 0) == 0
+            if active && alive && ageSec < 660 {
+                codexViaMCP = true
+                codexActionLabel = (j["actionLabel"] as? String) ?? "MCP 协同执行"
+                codexTaskSummary = j["taskSummary"] as? String
+                codexRepo = j["repo"] as? String
+                codexWorktree = (j["worktree"] as? Bool) ?? false
+            }
+        }
+
+        let codexStandaloneRunning = !codexViaMCP && isStandaloneCodexRunning()
+        let codexRunning = codexViaMCP || codexStandaloneRunning
+        if codexStandaloneRunning && codexActionLabel == nil {
+            codexActionLabel = "终端独立编码中"
+        }
+
+        // 2. Check Antigravity real-time running trajectories & active model
+        var agyRunning = false
+        var agyModelShort: String? = nil
+        var agyActionLabel: String? = nil
+        var agyTaskTitle: String? = nil
+
+        if let hub = discoverLiveHubs().first,
+           let trajRes = try? await callRPC(hub: hub, method: "GetAllCascadeTrajectories"),
+           let summaries = trajRes["trajectorySummaries"] as? [String: [String: Any]] {
+            var runningMatch: (id: String, stepCount: Int, title: String?, modified: String)? = nil
+            for (cid, info) in summaries {
+                let status = (info["status"] as? String) ?? ""
+                if status == "CASCADE_RUN_STATUS_RUNNING" {
+                    let mod = (info["lastModifiedTime"] as? String) ?? ""
+                    let steps = (info["stepCount"] as? Int) ?? 0
+                    let title = info["summary"] as? String
+                    if runningMatch == nil || mod > runningMatch!.modified {
+                        runningMatch = (cid, steps, title, mod)
+                    }
+                }
+            }
+
+            if let active = runningMatch {
+                agyRunning = true
+                agyTaskTitle = active.title
+                agyActionLabel = "思考与推理中"
+                if active.stepCount > 0,
+                   let stepRes = try? await callRPC(
+                    hub: hub,
+                    method: "GetCascadeTrajectorySteps",
+                    body: [
+                        "cascadeId": active.id,
+                        "startIndex": max(0, active.stepCount - 4),
+                        "endIndex": active.stepCount
+                    ]
+                   ),
+                   let steps = stepRes["steps"] as? [[String: Any]] {
+                    for st in steps.reversed() {
+                        if agyModelShort == nil,
+                           let meta = st["metadata"] as? [String: Any],
+                           let gen = meta["generatorModel"] as? String {
+                            agyModelShort = shortenModelName(aliasMap[gen] ?? gen)
+                        }
+                        if let stType = st["type"] as? String,
+                           stType != "CORTEX_STEP_TYPE_USER_INPUT" && stType != "CORTEX_STEP_TYPE_SYSTEM_MESSAGE" {
+                            agyActionLabel = friendlyStepAction(stType)
+                            if agyModelShort != nil { break }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mode: CollabMode
+        if codexViaMCP || (agyRunning && codexRunning) {
+            mode = .collaborating
+        } else if agyRunning {
+            mode = .antigravityBusy
+        } else if codexRunning {
+            mode = .codexBusy
+        } else {
+            mode = .idle
+        }
+
+        return LiveActivitySnapshot(
+            mode: mode,
+            agyRunning: agyRunning,
+            agyModelShort: agyModelShort,
+            agyActionLabel: agyActionLabel,
+            agyTaskTitle: agyTaskTitle,
+            codexRunning: codexRunning,
+            codexViaMCP: codexViaMCP,
+            codexActionLabel: codexActionLabel,
+            codexTaskSummary: codexTaskSummary,
+            codexRepo: codexRepo,
+            codexWorktree: codexWorktree,
+            mcpConfigured: mcpConfigured,
+            lastHandoff: lastHandoff
+        )
+    }
+
+    private static func isStandaloneCodexRunning() -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        proc.arguments = ["-x", "codex"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    private static func friendlyStepAction(_ stepType: String) -> String {
+        switch stepType {
+        case "CORTEX_STEP_TYPE_RUN_COMMAND": return "执行终端命令"
+        case "CORTEX_STEP_TYPE_CODE_ACTION": return "编写/修改代码"
+        case "CORTEX_STEP_TYPE_VIEW_FILE": return "阅读代码文件"
+        case "CORTEX_STEP_TYPE_PLANNER_RESPONSE": return "分析与规划中"
+        case "CORTEX_STEP_TYPE_SEARCH_WEB": return "检索网络资料"
+        case "CORTEX_STEP_TYPE_MCP_TOOL": return "调用 MCP 工具"
+        default: return "执行任务中"
+        }
+    }
+
+    private static func shortenModelName(_ raw: String) -> String {
+        let clean = stripEffortSuffix(raw)
+        if clean.hasPrefix("Gemini 4 ") { return String(clean.dropFirst("Gemini ".count)) } // e.g. "4 Neon"
+        if clean.hasPrefix("Claude ") { return clean.replacingOccurrences(of: "Claude ", with: "Claude ") }
+        if clean.hasPrefix("MODEL_PLACEHOLDER_") { return "AGY" }
+        return clean
     }
 
     private static func pctInt(_ frac: Double?) -> Int? {
@@ -266,12 +493,19 @@ enum AntigravityLocalClient {
         let rawConfigs = (cascade["clientModelConfigs"] as? [[String: Any]]) ?? []
         var seenProducts: [String: Int] = [:]
         var models: [ModelQuotaItem] = []
+        var aliasMap: [String: String] = [:]
         var orchestratorFrac: Double? = nil
         var hasOrchestrator = false
 
         for cfg in rawConfigs {
             guard let label = cfg["label"] as? String else { continue }
+            if let moa = cfg["modelOrAlias"] as? [String: Any],
+               let alias = moa["model"] as? String {
+                aliasMap[alias] = label
+            }
             let modelId = (cfg["modelId"] as? String) ?? label
+            aliasMap[modelId] = label
+
             let quotaInfo = cfg["quotaInfo"] as? [String: Any]
             let frac = (quotaInfo?["remainingFraction"] as? NSNumber)?.doubleValue ?? (quotaInfo != nil ? 0.0 : nil)
 
@@ -331,7 +565,8 @@ enum AntigravityLocalClient {
             tierName: tierName,
             updatedAt: df.string(from: Date()),
             pools: pools,
-            models: models
+            models: models,
+            aliasToModelName: aliasMap
         )
     }
 }
@@ -342,6 +577,7 @@ enum AntigravityLocalClient {
 final class QuotaViewModel: ObservableObject {
     @Published var pools: [PoolItem] = []
     @Published var models: [ModelQuotaItem] = []
+    @Published var activity: LiveActivitySnapshot = .initial
     @Published var maskedEmail: String = ""
     @Published var rawEmail: String = ""
     @Published var revealEmail: Bool = false
@@ -351,26 +587,46 @@ final class QuotaViewModel: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var isCompact: Bool = UserDefaults.standard.bool(forKey: "QuotaHUD_IsCompact")
     @Published var showEffectiveCap: Bool = false
+    @Published var showCollabGuide: Bool = false
 
     var onStatusSummaryChanged: ((String) -> Void)?
-    var onModeChanged: ((Bool) -> Void)?
-    private var timer: Timer?
+    var onLayoutNeeded: ((Bool) -> Void)?
+
+    private var quotaTimer: Timer?
+    private var activityTimer: Timer?
+    private var aliasMap: [String: String] = [:]
+    private var isPollingActivity = false
 
     func startPolling() {
         if let forceCompact = ProcessInfo.processInfo.environment["QUOTA_HUD_START_COMPACT"] {
             isCompact = (forceCompact == "1")
         }
+        if ProcessInfo.processInfo.environment["QUOTA_HUD_SHOW_GUIDE"] == "1" {
+            showCollabGuide = true
+        }
         refresh()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 45.0, repeats: true) { [weak self] _ in
+        pollActivity()
+
+        quotaTimer?.invalidate()
+        quotaTimer = Timer.scheduledTimer(withTimeInterval: 45.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
+        }
+
+        activityTimer?.invalidate()
+        activityTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollActivity() }
         }
     }
 
     func toggleCompact() {
         isCompact.toggle()
         UserDefaults.standard.set(isCompact, forKey: "QuotaHUD_IsCompact")
-        onModeChanged?(isCompact)
+        onLayoutNeeded?(true)
+    }
+
+    func toggleCollabGuide() {
+        showCollabGuide.toggle()
+        onLayoutNeeded?(true)
     }
 
     func refresh() {
@@ -383,11 +639,13 @@ final class QuotaViewModel: ObservableObject {
                 self.isLoading = false
                 self.pools = snap.pools
                 self.models = snap.models
+                self.aliasMap = snap.aliasToModelName
                 self.maskedEmail = snap.maskedEmail
                 self.rawEmail = snap.rawEmail
                 self.tierName = snap.tierName
                 self.updatedAt = snap.updatedAt
                 self.errorMessage = nil
+                self.activity = await AntigravityLocalClient.fetchLiveActivity(aliasMap: self.aliasMap)
                 self.onStatusSummaryChanged?(self.makeMenuBarText())
             } catch {
                 self.isLoading = false
@@ -397,12 +655,34 @@ final class QuotaViewModel: ObservableObject {
         }
     }
 
+    func pollActivity() {
+        guard !isPollingActivity else { return }
+        isPollingActivity = true
+        let mapCopy = aliasMap
+        Task {
+            let live = await AntigravityLocalClient.fetchLiveActivity(aliasMap: mapCopy)
+            self.isPollingActivity = false
+            let modeChanged = (self.activity.mode != live.mode) || (self.activity.compactBadgeText != live.compactBadgeText)
+            self.activity = live
+            if modeChanged {
+                self.onStatusSummaryChanged?(self.makeMenuBarText())
+            }
+        }
+    }
+
     private func makeMenuBarText() -> String {
         let g = pools.first(where: { $0.key == "shared_gemini_main" })?.minPercent
         let c = pools.first(where: { $0.key == "shared_3p_pool" })?.minPercent
-        if let g, let c { return "⚡ G:\(g)% · C:\(c)%" }
-        if let g { return "⚡ \(g)%" }
-        return "⚡ Quota"
+        let suffix: String
+        switch activity.mode {
+        case .collaborating: suffix = " · AGY⇄Codex"
+        case .antigravityBusy: suffix = " · AGY"
+        case .codexBusy: suffix = " · Codex"
+        case .idle: suffix = ""
+        }
+        if let g, let c { return "⚡ G:\(g)% C:\(c)%\(suffix)" }
+        if let g { return "⚡ \(g)%\(suffix)" }
+        return "⚡ Quota\(suffix)"
     }
 }
 
@@ -444,10 +724,12 @@ struct RingGauge: View {
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-            Text(centerText)
-                .font(.system(size: size * 0.27, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
-                .monospacedDigit()
+            if !centerText.isEmpty {
+                Text(centerText)
+                    .font(.system(size: size * 0.27, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .monospacedDigit()
+            }
         }
         .frame(width: size, height: size)
     }
@@ -479,6 +761,180 @@ struct HeaderIconButton: View {
         }
         .buttonStyle(HUDIconButtonStyle())
         .help(helpText)
+    }
+}
+
+// MARK: - Live AI Activity & Collaboration Card
+
+struct LiveCollabCardView: View {
+    @ObservedObject var vm: QuotaViewModel
+
+    var body: some View {
+        let act = vm.activity
+        VStack(alignment: .leading, spacing: 7) {
+            // Card Header
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(act.badgeColor)
+                    .frame(width: 7, height: 7)
+                Text(statusHeadline(act))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.white.opacity(0.95))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button(action: { vm.toggleCollabGuide() }) {
+                    HStack(spacing: 3) {
+                        Text(vm.showCollabGuide ? "收起协作图" : "如何协同")
+                        Image(systemName: vm.showCollabGuide ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .bold))
+                    }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(Color(red: 0.56, green: 0.80, blue: 1.0))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.55, blue: 0.95).opacity(0.22)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            // Two Live AI Nodes + MCP Bridge Link
+            HStack(spacing: 6) {
+                aiNodePill(
+                    title: "Antigravity",
+                    subtitle: act.agyRunning
+                        ? "\(act.agyModelShort ?? "运行中") · \(act.agyActionLabel ?? "工作中")"
+                        : "主控台 · 待命",
+                    active: act.agyRunning,
+                    accent: Color(red: 0.28, green: 0.68, blue: 1.0)
+                )
+
+                VStack(spacing: 1) {
+                    Text(act.codexViaMCP ? "MCP▶" : (act.mcpConfigured ? "⇄" : "·"))
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundColor(act.codexViaMCP ? Color(red: 0.72, green: 0.52, blue: 1.0) : .white.opacity(0.42))
+                    Text(act.codexViaMCP ? "派单" : (act.mcpConfigured ? "MCP" : "未连"))
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundColor(.white.opacity(0.38))
+                }
+                .frame(width: 34)
+
+                aiNodePill(
+                    title: "Codex",
+                    subtitle: act.codexRunning
+                        ? "\(act.codexActionLabel ?? "编码中")\(act.codexWorktree ? " · WT" : "")"
+                        : (act.mcpConfigured ? "代码引擎 · 就绪" : "未接入 MCP"),
+                    active: act.codexRunning,
+                    accent: Color(red: 0.20, green: 0.86, blue: 0.66)
+                )
+            }
+
+            // Live Task or Last Handoff Line
+            if act.codexRunning, let summary = act.codexTaskSummary, !summary.isEmpty {
+                Text("⚡ 正在交接：\(summary)")
+                    .font(.system(size: 9.5))
+                    .foregroundColor(Color(red: 0.78, green: 0.66, blue: 1.0))
+                    .lineLimit(1)
+            } else if let handoff = act.lastHandoff, !handoff.isEmpty {
+                Text("最近协同：\(handoff)")
+                    .font(.system(size: 9.5))
+                    .foregroundColor(.white.opacity(0.48))
+                    .lineLimit(1)
+            }
+
+            // Expandable "How You Work Together" Flow Diagram
+            if vm.showCollabGuide {
+                Divider().background(Color.white.opacity(0.10))
+                VStack(alignment: .leading, spacing: 4.5) {
+                    collabStepRow(
+                        num: "1",
+                        color: Color(red: 0.30, green: 0.68, blue: 1.0),
+                        title: "Antigravity 主控台",
+                        detail: "理解需求 · 架构设计 · 浏览器/视觉验收 · 多模态与办公"
+                    )
+                    collabStepRow(
+                        num: "2",
+                        color: Color(red: 0.66, green: 0.48, blue: 1.0),
+                        title: "MCP 桥接派单",
+                        detail: "按需调用 codex_exec / worktree 并行隔离 / codex_review"
+                    )
+                    collabStepRow(
+                        num: "3",
+                        color: Color(red: 0.20, green: 0.84, blue: 0.58),
+                        title: "共享 AGENTS.md 回传验收",
+                        detail: "遵守同一份项目规范，Codex 产出自动交回 Antigravity 交付"
+                    )
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(9)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(act.mode == .idle ? Color.white.opacity(0.10) : act.badgeColor.opacity(0.45), lineWidth: 0.9)
+                )
+        )
+    }
+
+    private func statusHeadline(_ act: LiveActivitySnapshot) -> String {
+        switch act.mode {
+        case .collaborating: return "双 AI 实时协同中 (Antigravity ⇄ Codex)"
+        case .antigravityBusy: return "当前干活中：Antigravity (\(act.agyModelShort ?? "运行中"))"
+        case .codexBusy: return "当前干活中：OpenAI Codex"
+        case .idle: return act.mcpConfigured ? "实时状态：双方待命 · MCP 协同就绪" : "实时状态：待命中"
+        }
+    }
+
+    private func aiNodePill(title: String, subtitle: String, active: Bool, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(active ? accent : Color.white.opacity(0.28))
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(.white.opacity(active ? 1.0 : 0.72))
+            }
+            Text(subtitle)
+                .font(.system(size: 9.2, weight: active ? .semibold : .regular))
+                .foregroundColor(active ? accent : .white.opacity(0.48))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(active ? accent.opacity(0.14) : Color.white.opacity(0.035))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(active ? accent.opacity(0.45) : Color.white.opacity(0.07), lineWidth: 0.8)
+                )
+        )
+    }
+
+    private func collabStepRow(num: String, color: Color, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(num)
+                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+                .frame(width: 15, height: 15)
+                .background(Circle().fill(color.opacity(0.85)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.white.opacity(0.92))
+                Text(detail)
+                    .font(.system(size: 9.2))
+                    .foregroundColor(.white.opacity(0.58))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
@@ -571,9 +1027,22 @@ struct QuotaDashboardView: View {
 
     private var compactCapsule: some View {
         HStack(spacing: 14) {
-            Circle()
-                .fill(vm.errorMessage == nil ? Color(red: 0.20, green: 0.86, blue: 0.56) : Color.orange)
-                .frame(width: 11, height: 11)
+            // Live active AI pill (2x legible font)
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
+                    .frame(width: 11, height: 11)
+                Text(vm.activity.compactBadgeText)
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+                    .foregroundColor(vm.activity.mode == .idle ? .white.opacity(0.75) : vm.activity.badgeColor)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(vm.activity.badgeColor.opacity(vm.activity.mode == .idle ? 0.12 : 0.20))
+            )
 
             ForEach(vm.pools) { pool in
                 HStack(spacing: 8) {
@@ -624,7 +1093,7 @@ struct QuotaDashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(vm.errorMessage == nil ? Color(red: 0.22, green: 0.88, blue: 0.58) : Color.orange)
+                    .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
                     .frame(width: 8, height: 8)
                 Text("模型剩余额度")
                     .font(.system(size: 13, weight: .bold))
@@ -681,6 +1150,9 @@ struct QuotaDashboardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
             }
+
+            // Live AI Working Status & Collaboration Card
+            LiveCollabCardView(vm: vm)
 
             if !vm.pools.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -755,14 +1227,14 @@ struct QuotaDashboardView: View {
                 .help("点击切换邮箱脱敏/完整显示")
 
                 Spacer()
-                Text("可按住任意处拖动 · 更新 \(vm.updatedAt)")
+                Text("按住任意处拖动 · 更新 \(vm.updatedAt)")
                     .font(.system(size: 9.2, design: .monospaced))
                     .foregroundColor(.white.opacity(0.42))
             }
             .padding(.top, 2)
         }
         .padding(13)
-        .frame(width: 364)
+        .frame(width: 376)
         .background(glassBackground(cornerRadius: 16))
     }
 
@@ -829,7 +1301,6 @@ final class FloatingQuotaPanel: NSPanel {
             mouseDownWindowOrigin = nil
             didDragBeyondThreshold = false
             if wasDragging {
-                // Cancel any pressed highlight inside SwiftUI without firing button action
                 if let cancelEvent = NSEvent.mouseEvent(
                     with: .leftMouseUp,
                     location: NSPoint(x: -1000, y: -1000),
@@ -874,13 +1345,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.statusItem.button?.title = text
             self?.resizeKeepingCurrentTopRightAnchor(animated: false)
             if let snapPath = self?.snapshotOutputPath {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     self?.exportSnapshotAndExit(to: snapPath)
                 }
             }
         }
-        vm.onModeChanged = { [weak self] _ in
-            self?.resizeKeepingCurrentTopRightAnchor(animated: true)
+        vm.onLayoutNeeded = { [weak self] animated in
+            self?.resizeKeepingCurrentTopRightAnchor(animated: animated)
         }
 
         vm.startPolling()
@@ -926,11 +1397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePanelVisibility() {
-        if panel.isVisible {
-            panel.orderOut(nil)
-        } else {
-            panel.orderFrontRegardless()
-        }
+        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
     }
 
     @objc private func toggleCompactFromMenu() {
@@ -949,7 +1416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting.sizingOptions = [.intrinsicContentSize]
 
         panel = FloatingQuotaPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 364, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 376, height: 560),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -1007,9 +1474,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyTopRightAnchor(maxX: CGFloat, maxY: CGFloat, animated: Bool) {
         panel.contentView?.layoutSubtreeIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 364, height: 460)
-        let w = max(fitting.width, vm.isCompact ? 320 : 364)
-        let h = max(fitting.height, vm.isCompact ? 58 : 180)
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 376, height: 540)
+        let w = max(fitting.width, vm.isCompact ? 360 : 376)
+        let h = max(fitting.height, vm.isCompact ? 58 : 220)
 
         var x = maxX - w
         var y = maxY - h
