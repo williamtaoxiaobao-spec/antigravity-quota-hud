@@ -764,10 +764,143 @@ struct HeaderIconButton: View {
     }
 }
 
+// MARK: - Animated Paper Airplane Bridge (AGY ⇄ Codex)
+
+struct CollabFlowBridgeView: View {
+    let mode: CollabMode
+    let codexViaMCP: Bool
+    let mcpConfigured: Bool
+    let forcePreviewPhase: Double?
+
+    var body: some View {
+        let isFlying = (mode == .collaborating) || (forcePreviewPhase != nil)
+        if isFlying {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: forcePreviewPhase != nil)) { timeline in
+                let rawPhase: Double = forcePreviewPhase ?? (timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6)
+                flyingCanvas(phase: rawPhase)
+            }
+            .frame(width: 62, height: 38)
+        } else {
+            staticBridge
+                .frame(width: 62, height: 38)
+        }
+    }
+
+    private func flyingCanvas(phase: Double) -> some View {
+        let goingRight = phase < 0.5
+        let u = goingRight ? (phase * 2.0) : ((phase - 0.5) * 2.0) // 0...1 along active arc
+        let easeU = u * u * (3.0 - 2.0 * u) // smoothstep
+        let planeColor = goingRight
+            ? Color(red: 0.45, green: 0.72, blue: 1.0) // AGY -> Codex 蓝紫
+            : Color(red: 0.24, green: 0.90, blue: 0.70) // Codex -> AGY 翡翠青
+
+        let w: CGFloat = 62
+        let h: CGFloat = 38
+        let startX: CGFloat = goingRight ? 6 : (w - 6)
+        let endX: CGFloat   = goingRight ? (w - 6) : 6
+        let midY: CGFloat   = goingRight ? 13 : 22
+        let arcLift: CGFloat = goingRight ? -9 : 9
+
+        func arcPoint(_ t: Double) -> CGPoint {
+            let tt = CGFloat(max(0, min(1, t)))
+            let inv = 1.0 - tt
+            let x = inv * inv * startX + 2 * inv * tt * (w * 0.5) + tt * tt * endX
+            let y = inv * inv * midY + 2 * inv * tt * (midY + arcLift) + tt * tt * midY
+            return CGPoint(x: x, y: y)
+        }
+
+        let pos = arcPoint(easeU)
+        let ahead = arcPoint(min(1.0, easeU + 0.04))
+        let behind = arcPoint(max(0.0, easeU - 0.04))
+        let angleRad = atan2(ahead.y - behind.y, ahead.x - behind.x)
+        // SF Symbol `paperplane.fill` points up-right (-45 deg), so +45 deg aligns tip to +X
+        let angleDeg = Double(angleRad * 180.0 / .pi) + 45.0
+
+        return ZStack {
+            // Subtle dual curved dashed flight paths
+            Path { p in
+                p.move(to: CGPoint(x: 6, y: 13))
+                p.addQuadCurve(to: CGPoint(x: w - 6, y: 13), control: CGPoint(x: w * 0.5, y: 4))
+            }
+            .stroke(
+                Color(red: 0.45, green: 0.72, blue: 1.0).opacity(goingRight ? 0.55 : 0.16),
+                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])
+            )
+
+            Path { p in
+                p.move(to: CGPoint(x: w - 6, y: 22))
+                p.addQuadCurve(to: CGPoint(x: 6, y: 22), control: CGPoint(x: w * 0.5, y: 31))
+            }
+            .stroke(
+                Color(red: 0.24, green: 0.90, blue: 0.70).opacity(goingRight ? 0.16 : 0.55),
+                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])
+            )
+
+            // 3 fading glowing contrail dots trailing behind the paper airplane
+            ForEach(1..<4, id: \.self) { idx in
+                let trailT = easeU - Double(idx) * 0.085
+                if trailT > 0.02 {
+                    let tp = arcPoint(trailT)
+                    let dotSize = CGFloat(4.2 - Double(idx) * 0.9)
+                    Circle()
+                        .fill(planeColor.opacity(0.75 - Double(idx) * 0.20))
+                        .frame(width: dotSize, height: dotSize)
+                        .position(tp)
+                }
+            }
+
+            // Flying paper airplane
+            Image(systemName: "paperplane.fill")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(planeColor)
+                .shadow(color: planeColor.opacity(0.85), radius: 3)
+                .rotationEffect(.degrees(angleDeg))
+                .position(pos)
+
+            // Direction micro-label at bottom
+            Text(goingRight ? (codexViaMCP ? "MCP派单" : "协同中") : "回传中")
+                .font(.system(size: 7.5, weight: .bold))
+                .foregroundColor(planeColor.opacity(0.90))
+                .position(x: w * 0.5, y: h - 3.5)
+        }
+    }
+
+    private var staticBridge: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 2) {
+                Circle()
+                    .fill(mode == .antigravityBusy ? Color(red: 0.30, green: 0.70, blue: 1.0) : Color.white.opacity(0.25))
+                    .frame(width: 4, height: 4)
+                Rectangle()
+                    .fill(Color.white.opacity(mcpConfigured ? 0.25 : 0.10))
+                    .frame(width: 12, height: 1)
+                Image(systemName: "paperplane")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(mcpConfigured ? Color.white.opacity(0.55) : Color.white.opacity(0.25))
+                Rectangle()
+                    .fill(Color.white.opacity(mcpConfigured ? 0.25 : 0.10))
+                    .frame(width: 12, height: 1)
+                Circle()
+                    .fill(mode == .codexBusy ? Color(red: 0.20, green: 0.86, blue: 0.66) : Color.white.opacity(0.25))
+                    .frame(width: 4, height: 4)
+            }
+            Text(mcpConfigured ? "MCP 就绪" : "未连 MCP")
+                .font(.system(size: 7.8, weight: .medium))
+                .foregroundColor(.white.opacity(0.38))
+        }
+    }
+}
+
 // MARK: - Live AI Activity & Collaboration Card
 
 struct LiveCollabCardView: View {
     @ObservedObject var vm: QuotaViewModel
+
+    private var previewPhase: Double? {
+        guard let raw = ProcessInfo.processInfo.environment["QUOTA_HUD_PLANE_PHASE"],
+              let v = Double(raw) else { return nil }
+        return v
+    }
 
     var body: some View {
         let act = vm.activity
@@ -800,8 +933,8 @@ struct LiveCollabCardView: View {
                 .buttonStyle(.plain)
             }
 
-            // Two Live AI Nodes + MCP Bridge Link
-            HStack(spacing: 6) {
+            // Two Live AI Nodes + Animated Flying Paper Airplane Bridge
+            HStack(spacing: 4) {
                 aiNodePill(
                     title: "Antigravity",
                     subtitle: act.agyRunning
@@ -811,15 +944,12 @@ struct LiveCollabCardView: View {
                     accent: Color(red: 0.28, green: 0.68, blue: 1.0)
                 )
 
-                VStack(spacing: 1) {
-                    Text(act.codexViaMCP ? "MCP▶" : (act.mcpConfigured ? "⇄" : "·"))
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundColor(act.codexViaMCP ? Color(red: 0.72, green: 0.52, blue: 1.0) : .white.opacity(0.42))
-                    Text(act.codexViaMCP ? "派单" : (act.mcpConfigured ? "MCP" : "未连"))
-                        .font(.system(size: 8, weight: .medium))
-                        .foregroundColor(.white.opacity(0.38))
-                }
-                .frame(width: 34)
+                CollabFlowBridgeView(
+                    mode: act.mode,
+                    codexViaMCP: act.codexViaMCP,
+                    mcpConfigured: act.mcpConfigured,
+                    forcePreviewPhase: previewPhase
+                )
 
                 aiNodePill(
                     title: "Codex",
@@ -1027,15 +1157,40 @@ struct QuotaDashboardView: View {
 
     private var compactCapsule: some View {
         HStack(spacing: 14) {
-            // Live active AI pill (2x legible font)
+            // Live active AI pill (2x legible font + flying paperplane when collaborating)
             HStack(spacing: 7) {
-                Circle()
-                    .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
-                    .frame(width: 11, height: 11)
-                Text(vm.activity.compactBadgeText)
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
-                    .foregroundColor(vm.activity.mode == .idle ? .white.opacity(0.75) : vm.activity.badgeColor)
+                if vm.activity.mode == .collaborating {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tl in
+                        let p = tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0
+                        let goRight = p < 0.5
+                        let u = goRight ? p * 2.0 : (p - 0.5) * 2.0
+                        let xOff = CGFloat((goRight ? (u - 0.5) : (0.5 - u)) * 12.0)
+                        let rot = goRight ? 45.0 : -135.0
+                        HStack(spacing: 6) {
+                            Text("AGY")
+                                .font(.system(size: 17, weight: .heavy, design: .rounded))
+                                .foregroundColor(Color(red: 0.45, green: 0.74, blue: 1.0))
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(goRight ? Color(red: 0.55, green: 0.75, blue: 1.0) : Color(red: 0.24, green: 0.90, blue: 0.70))
+                                .rotationEffect(.degrees(rot))
+                                .offset(x: xOff, y: goRight ? -1.5 : 1.5)
+                                .frame(width: 24)
+                            Text("Codex")
+                                .font(.system(size: 17, weight: .heavy, design: .rounded))
+                                .foregroundColor(Color(red: 0.24, green: 0.90, blue: 0.70))
+                        }
+                    }
                     .fixedSize()
+                } else {
+                    Circle()
+                        .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
+                        .frame(width: 11, height: 11)
+                    Text(vm.activity.compactBadgeText)
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .foregroundColor(vm.activity.mode == .idle ? .white.opacity(0.75) : vm.activity.badgeColor)
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
