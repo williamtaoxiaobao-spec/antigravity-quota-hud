@@ -788,28 +788,90 @@ struct HeaderIconButton: View {
     }
 }
 
-// MARK: - Minimalist Martial Arts Animations (六合大枪 & 太极剑 · 可突破浮窗外框)
+// MARK: - Minimalist Martial Arts Animations (六合大枪 & 太极剑 · 真实招式要领 + 二连杆逆向运动学)
+
+private func solveIK2D(
+    root: (Double, Double),
+    target: (Double, Double),
+    l1: Double,
+    l2: Double,
+    bendSign: Double
+) -> (Double, Double) {
+    let dx = target.0 - root.0
+    let dy = target.1 - root.1
+    let rawD = hypot(dx, dy)
+    let minD = abs(l1 - l2) + 0.05
+    let maxD = l1 + l2 - 0.05
+    let d = max(minD, min(maxD, rawD))
+    let invD = rawD > 1e-4 ? (1.0 / rawD) : 0.0
+    let ux = rawD > 1e-4 ? dx * invD : 1.0
+    let uy = rawD > 1e-4 ? dy * invD : 0.0
+    let a = (l1 * l1 - l2 * l2 + d * d) / (2.0 * d)
+    let h = sqrt(max(0.0, l1 * l1 - a * a))
+    let mx = root.0 + a * ux
+    let my = root.1 + a * uy
+    return (mx + bendSign * h * (-uy), my + bendSign * h * ux)
+}
+
+private enum LiuheSpearMove {
+    case zhongpingThrust   // 中平长扎 / 六合中平枪：半马步蓄劲 -> 弓步低沉、后手把底贴胯直推、前手滑杆、枪扎一条线
+    case lannaCircle       // 拦拿画圆：腰胯吞吐、前手微松后手拧转、枪尖左前紧致立圆螺旋拦拿
+    case qinglongClaw      // 青龙献爪：提膝高举亮枪 -> 猛踏弓步斜劈重砸、枪杆弯弓颤劲
+    case baoyueGuard       // 怀中抱月：后坐虚步、双手横抱大枪收于胸前护面蓄势、微推回守
+    case bocaoSnake        // 拨草寻蛇：低沉左扑步贴地、大枪低平左右扫拨前探
+    case feiqiangDispatch  // 飞枪传书：后引拉满蓄势 -> 斜上穿云高挑刺出、流光传信
+
+    init(label: String?) {
+        let s = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SPEAR_MOVE"] ?? (label ?? "")
+        if s.contains("拦拿") { self = .lannaCircle }
+        else if s.contains("青龙") { self = .qinglongClaw }
+        else if s.contains("抱月") { self = .baoyueGuard }
+        else if s.contains("拨草") { self = .bocaoSnake }
+        else if s.contains("飞枪") { self = .feiqiangDispatch }
+        else { self = .zhongpingThrust }
+    }
+}
+
+private enum TaijiSwordMove {
+    case cloudSword        // 太极云剑：虚实移步、头顶至右前 ∞ 字连绵云抹挑剑、剑指画弧相合
+    case immortalPoint     // 仙人指路：后坐收剑蓄劲 -> 弓步沉肩平刺直指前方、左手剑指架于额前
+    case swallowWater      // 燕子抄水：低沉仆步下潜 -> 贴水低弧向上抄水挑起、左手后展平衡
+    case cloudReturn       // 云剑回传：转身虚步回带抹剑、由右前向左上大弧回撩送剑
+    case listenEnergy      // 太极听劲：沉稳半马步、剑尖斜立微画阴阳圈、左手剑指轻扶右腕
+
+    init(label: String?) {
+        let s = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SWORD_MOVE"] ?? (label ?? "")
+        if s.contains("仙人") { self = .immortalPoint }
+        else if s.contains("抄水") || s.contains("燕子") { self = .swallowWater }
+        else if s.contains("回传") { self = .cloudReturn }
+        else if s.contains("听劲") { self = .listenEnergy }
+        else { self = .cloudSword }
+    }
+}
 
 struct SpearFighterView: View {
     let active: Bool
+    let moveName: String?
     let layoutSize: CGFloat
     let scale: CGFloat
     let forcePhase: Double?
 
     var body: some View {
         let shouldAnimate = active && (forcePhase == nil)
-        let canvasW = 160 * scale
-        let canvasH = 112 * scale
+        let canvasW = 164 * scale
+        let canvasH = 114 * scale
+        let move = LiuheSpearMove(label: moveName)
         ZStack {
             if active || forcePhase != nil {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
-                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3) / 2.3)
-                    liuheSpearCanvas(phase: phase, fighting: true)
+                    let period: Double = (move == .baoyueGuard) ? 2.8 : 2.3
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
+                    liuheSpearCanvas(phase: phase, fighting: true, move: move)
                 }
                 .frame(width: canvasW, height: canvasH)
                 .allowsHitTesting(false)
             } else {
-                liuheSpearCanvas(phase: 0, fighting: false)
+                liuheSpearCanvas(phase: 0, fighting: false, move: move)
                     .frame(width: canvasW, height: canvasH)
                     .allowsHitTesting(false)
             }
@@ -817,14 +879,16 @@ struct SpearFighterView: View {
         .frame(width: layoutSize, height: layoutSize)
     }
 
-    private func liuheSpearCanvas(phase: Double, fighting: Bool) -> some View {
+    private func liuheSpearCanvas(phase: Double, fighting: Bool, move: LiuheSpearMove) -> some View {
         Canvas { ctx, sz in
             let s = scale
-            // 人物中心基准在画布偏右一点，留出大面积左上/左侧空间给丈二六合大枪突刺出浮窗外框！
             let cx = sz.width * 0.56
             let cy = sz.height * 0.58
             func pt(_ x: Double, _ y: Double) -> CGPoint {
                 CGPoint(x: cx + x * s, y: cy + y * s)
+            }
+            func pt(_ p: (Double, Double)) -> CGPoint {
+                CGPoint(x: cx + p.0 * s, y: cy + p.1 * s)
             }
 
             let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
@@ -834,21 +898,31 @@ struct SpearFighterView: View {
             let lw = max(1.6, 2.0 * s)
 
             if !fighting {
-                // 待命：直立斜倚丈二六合大枪（枪尖依然傲然高出卡片！）
-                let head = pt(0, -13)
-                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.4 * s, y: head.y - 3.4 * s, width: 6.8 * s, height: 6.8 * s)), with: .color(bodyColor), lineWidth: lw)
+                // 待命：持枪待命（立身中正、丈二大枪斜立高出卡片顶边）
+                let hip = (0.0, 2.8)
+                let shoulder = (0.0, -6.8)
+                let head = (0.0, -12.6)
+                let leftFoot = (-4.8, 14.5)
+                let rightFoot = (4.8, 14.5)
+                let leftKnee = solveIK2D(root: hip, target: leftFoot, l1: 7.4, l2: 7.4, bendSign: 1.0)
+                let rightKnee = solveIK2D(root: hip, target: rightFoot, l1: 7.4, l2: 7.4, bendSign: 1.0)
+                let frontHand = (-8.5, -2.5)
+                let backHand = (4.5, 1.5)
+                let frontElbow = solveIK2D(root: shoulder, target: frontHand, l1: 6.2, l2: 6.2, bendSign: -1.0)
+                let backElbow = solveIK2D(root: shoulder, target: backHand, l1: 6.2, l2: 6.2, bendSign: -1.0)
+
+                ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.3 * s, y: pt(head).y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
                 var stick = Path()
-                stick.move(to: pt(0, -9.5)); stick.addLine(to: pt(0, 3))
-                stick.move(to: pt(0, 3)); stick.addLine(to: pt(-4.5, 14))
-                stick.move(to: pt(0, 3)); stick.addLine(to: pt(4.5, 14))
-                stick.move(to: pt(0, -6)); stick.addLine(to: pt(-8.5, -2))
-                stick.move(to: pt(0, -6)); stick.addLine(to: pt(5.5, 0))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(hip))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(leftKnee)); stick.addLine(to: pt(leftFoot))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(rightKnee)); stick.addLine(to: pt(rightFoot))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(frontElbow)); stick.addLine(to: pt(frontHand))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(backElbow)); stick.addLine(to: pt(backHand))
                 ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-                // 超长白蜡杆斜立（从脚旁直指左上方穿出卡片顶边）
-                let butt = pt(-5, 14)
-                let neck = pt(-21, -34)
-                let tip  = pt(-24, -44)
+                let butt = pt(-5.0, 14.5)
+                let neck = pt(-21.0, -34.0)
+                let tip  = pt(-24.0, -44.0)
                 var shaft = Path(); shaft.move(to: butt); shaft.addLine(to: neck)
                 ctx.stroke(shaft, with: .color(wood), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
                 var blade = Path()
@@ -861,137 +935,334 @@ struct SpearFighterView: View {
                 return
             }
 
-            // 六合大枪三段招式：0..0.38 拦拿画圆 -> 0.38..0.72 中平大枪笔直长扎（刺出浮窗外框！） -> 0.72..1.0 抖杆回抽
-            let lunge: Double
-            let spearAngle: Double
-            let thrustLen: Double
-            let whipFlex: Double
-            let isThrusting: Bool
+            // 运动学状态变量（每个招式按真实武术要领驱动：步型、重心、躯干前倾、双手握位、枪角、杆颤、气劲特效）
+            var hip: (Double, Double)
+            var torsoLean: Double           // 负值=向前(左)压身，正值=后坐
+            var frontFoot: (Double, Double)
+            var backFoot: (Double, Double)
+            var spearAnchor: (Double, Double) // 枪把基准点（通常贴近后手）
+            var spearAngle: Double            // 弧度，.pi = 水平向左
+            var backHandDist: Double          // 后手距枪尾把底距离
+            var frontHandDist: Double         // 前手距枪尾把底距离（滑杆变化）
+            var whipFlex: Double              // 白蜡杆弹性弯颤
+            var effectKind: Int = 0           // 0=枪花立圆, 1=中平破风直线, 2=斜劈弧光, 3=贴地扫风, 4=斜上流光
+            var effectIntensity: Double = 0.7
 
-            if phase < 0.38 {
-                // 拦、拿螺旋画圆蓄势（枪尖向左上方画螺旋）
-                let u = phase / 0.38
-                let a = u * 2.0 * .pi
-                lunge = -2.5 * sin(u * .pi)
-                spearAngle = .pi + 0.18 + 0.34 * sin(a) // 朝左上方小幅画圆拦拿
-                thrustLen = 4.0 + 4.0 * cos(a)
-                whipFlex = sin(a) * 2.5
-                isThrusting = false
-            } else if phase < 0.72 {
-                // 中平大枪 · 猛然弓步笔直长扎！（枪尖向左上方猛刺破浮窗边界）
-                let u = (phase - 0.38) / 0.34
-                let easeOut = 1.0 - pow(1.0 - min(1.0, u * 1.45), 3.0)
-                let hold = u > 0.72 ? (1.0 - (u - 0.72) / 0.28 * 0.25) : 1.0
-                lunge = -6.5 * easeOut * hold
-                spearAngle = .pi + 0.14 - 0.04 * sin(u * .pi)
-                thrustLen = 8.0 + 26.0 * easeOut * hold // 剧烈向前扎出！
-                whipFlex = sin(u * 6.0 * .pi) * (1.0 - u) * 2.8 // 白蜡杆颤劲
-                isThrusting = true
-            } else {
-                // 抖腕回抽归位
-                let u = (phase - 0.72) / 0.28
-                let ease = u * u * (3.0 - 2.0 * u)
-                lunge = -4.8 * (1.0 - ease)
-                spearAngle = .pi + 0.14 + 0.06 * sin(u * .pi)
-                thrustLen = 27.5 * (1.0 - ease) + 6.0 * ease
-                whipFlex = sin(u * 4.0 * .pi) * 2.2
-                isThrusting = false
+            let twoPi = 2.0 * .pi
+
+            switch move {
+            case .zhongpingThrust:
+                // 中平长扎：0..0.30 半马步微沉蓄劲(拦拿收把) -> 0.30..0.72 猛蹬后腿弓步平扎一条线 -> 0.72..1.0 抖杆回抽
+                if phase < 0.30 {
+                    let u = phase / 0.30
+                    let sU = sin(u * .pi)
+                    hip = (2.2 + 1.5 * sU, 3.4 + 0.8 * sU)
+                    torsoLean = -0.10
+                    frontFoot = (-8.0, 14.5)
+                    backFoot = (9.5, 14.5)
+                    spearAngle = .pi + 0.08 + 0.14 * sin(u * twoPi)
+                    spearAnchor = (hip.0 + 4.5, hip.1 - 3.0 + 1.2 * cos(u * twoPi))
+                    backHandDist = 6.0
+                    frontHandDist = 23.0
+                    whipFlex = sin(u * twoPi) * 1.8
+                    effectKind = 0
+                    effectIntensity = 0.55
+                } else if phase < 0.72 {
+                    let u = (phase - 0.30) / 0.42
+                    let burst = 1.0 - pow(1.0 - min(1.0, u * 1.65), 3.0)
+                    let hold = u > 0.75 ? (1.0 - (u - 0.75) / 0.25 * 0.15) : 1.0
+                    let p = burst * hold
+                    // 猛烈前冲成低弓步：前膝顶过脚面，后腿绷直蹬地发力！
+                    hip = (2.2 - 7.8 * p, 3.4 + 2.4 * p)
+                    torsoLean = -0.10 - 0.32 * p
+                    frontFoot = (-8.0 - 2.8 * p, 14.5)
+                    backFoot = (9.5 + 2.5 * p, 14.5)
+                    // 枪扎一条线：近乎完全水平刺向左方（略微上扬 3° 更显挺拔）
+                    spearAngle = .pi + 0.05
+                    // 后手把底自右胯直推向前，前手滑杆前托
+                    spearAnchor = (hip.0 + 4.5 - 15.5 * p, hip.1 - 3.6 - 1.2 * p)
+                    backHandDist = 5.0
+                    frontHandDist = 22.0 - 5.0 * p // 扎出时后手追近前手（滑杆合劲！）
+                    whipFlex = sin(u * 8.0 * .pi) * (1.0 - u) * 3.4 // 白蜡杆剧烈颤抖
+                    effectKind = 1
+                    effectIntensity = p
+                } else {
+                    let u = (phase - 0.72) / 0.28
+                    let e = u * u * (3.0 - 2.0 * u)
+                    hip = (-4.4 * (1.0 - e) + 2.2 * e, 5.4 * (1.0 - e) + 3.4 * e)
+                    torsoLean = -0.37 * (1.0 - e) - 0.10 * e
+                    frontFoot = (-10.4 * (1.0 - e) - 8.0 * e, 14.5)
+                    backFoot = (11.6 * (1.0 - e) + 9.5 * e, 14.5)
+                    spearAngle = .pi + 0.05 + 0.05 * sin(u * .pi)
+                    spearAnchor = (hip.0 + 4.5 - 13.0 * (1.0 - e), hip.1 - 4.4 * (1.0 - e) - 3.0 * e)
+                    backHandDist = 5.0 + 1.0 * e
+                    frontHandDist = 17.5 + 5.5 * e
+                    whipFlex = sin(u * 4.0 * .pi) * 2.0
+                    effectKind = 0
+                    effectIntensity = 0.4
+                }
+
+            case .lannaCircle:
+                // 拦拿画圆：重心随腰胯柔活吞吐，后手拧把画小圆，枪尖在左前方画出紧致立圆螺旋！
+                let a = phase * twoPi
+                let sway = sin(a) * 3.0
+                hip = (-0.5 + sway * 0.7, 3.8 + 0.8 * cos(a * 2.0))
+                torsoLean = -0.18 - 0.08 * cos(a)
+                frontFoot = (-9.2, 14.5)
+                backFoot = (9.5, 14.5)
+                // 拦(顺时针外拨) + 拿(逆时针里扣) 双螺旋
+                spearAngle = .pi + 0.18 + 0.30 * sin(a)
+                spearAnchor = (hip.0 + 5.0 + cos(a) * 4.0, hip.1 - 3.8 + sin(a) * 3.6)
+                backHandDist = 6.0
+                frontHandDist = 23.5
+                whipFlex = sin(a * 2.0) * 2.4
+                effectKind = 0
+                effectIntensity = 0.92
+
+            case .qinglongClaw:
+                // 青龙献爪：0..0.38 提膝高举亮枪护顶 -> 0.38..0.72 猛踏落地低弓步、大枪自右上向左下猛劈重砸 -> 0.72..1.0 沉劲收势
+                if phase < 0.38 {
+                    let u = phase / 0.38
+                    let lift = sin(u * .pi * 0.5)
+                    hip = (2.5, 2.2 - 1.2 * lift)
+                    torsoLean = 0.08 * lift
+                    // 前腿提膝蓄势（独立提膝！）
+                    frontFoot = (-4.5, 14.5 - 7.8 * lift)
+                    backFoot = (6.0, 14.5)
+                    // 双手高举大枪向左上斜扬蓄劈
+                    spearAngle = .pi + 0.62 * lift + 0.25
+                    spearAnchor = (hip.0 + 3.0, hip.1 - 8.5 * lift - 4.0)
+                    backHandDist = 7.0
+                    frontHandDist = 22.0
+                    whipFlex = -1.6 * lift
+                    effectKind = 0
+                    effectIntensity = 0.45
+                } else if phase < 0.72 {
+                    let u = (phase - 0.38) / 0.34
+                    let chop = 1.0 - pow(1.0 - min(1.0, u * 1.6), 3.0)
+                    // 猛然前踏落地成极低弓步！
+                    hip = (2.5 - 7.5 * chop, 1.0 + 5.2 * chop)
+                    torsoLean = 0.08 - 0.48 * chop
+                    frontFoot = (-4.5 - 6.8 * chop, 6.7 + 7.8 * chop)
+                    backFoot = (6.0 + 5.5 * chop, 14.5)
+                    // 大枪由高举 (+0.87) 猛劈至低斜 (-0.24)！
+                    spearAngle = .pi + 0.87 - 1.11 * chop
+                    spearAnchor = (hip.0 + 3.0 - 7.0 * chop, hip.1 - 12.5 + 10.0 * chop)
+                    backHandDist = 7.0
+                    frontHandDist = 22.0
+                    whipFlex = sin(u * 7.0 * .pi) * (1.0 - u) * 4.2 // 劈砸颤杆
+                    effectKind = 2
+                    effectIntensity = chop
+                } else {
+                    let u = (phase - 0.72) / 0.28
+                    let e = u * u * (3.0 - 2.0 * u)
+                    hip = (-5.0 * (1.0 - e) + 2.5 * e, 6.2 * (1.0 - e) + 2.2 * e)
+                    torsoLean = -0.40 * (1.0 - e)
+                    frontFoot = (-11.3 * (1.0 - e) - 4.5 * e, 14.5)
+                    backFoot = (11.5 * (1.0 - e) + 6.0 * e, 14.5)
+                    spearAngle = .pi - 0.24 * (1.0 - e) + 0.25 * e
+                    spearAnchor = (hip.0 - 4.0 * (1.0 - e) + 3.0 * e, hip.1 - 2.5 * (1.0 - e) - 4.0 * e)
+                    backHandDist = 7.0
+                    frontHandDist = 22.0
+                    whipFlex = sin(u * 3.0 * .pi) * 1.5
+                    effectKind = 0
+                    effectIntensity = 0.35
+                }
+
+            case .baoyueGuard:
+                // 怀中抱月：后坐虚步，双手将枪身横抱于胸前怀中（枪尖斜上护面），松腰沉胯微推蓄势再回守
+                let a = phase * twoPi
+                let breathe = sin(a) // 0 -> +1 (松沉微推) -> 0 -> -1 (含胸抱圆)
+                hip = (3.2 - 1.4 * breathe, 3.8 + 0.9 * abs(breathe))
+                torsoLean = 0.14 - 0.10 * breathe // 后坐立身、含胸拔背
+                frontFoot = (-8.5, 14.5)          // 前虚步轻点地
+                backFoot = (7.2, 14.5)            // 重心落于后腿
+                spearAngle = .pi + 0.42 - 0.12 * breathe
+                spearAnchor = (hip.0 + 4.5 - 3.0 * breathe, hip.1 - 4.8 - 1.0 * breathe)
+                backHandDist = 8.0
+                frontHandDist = 20.5              // 双手抱圆收拢在胸前
+                whipFlex = breathe * 1.2
+                effectKind = 0
+                effectIntensity = 0.50
+
+            case .bocaoSnake:
+                // 拨草寻蛇：极低沉左扑步/低弓步，大枪贴近地面向前低平左右扫拨、探刺！
+                let a = phase * twoPi
+                let sweep = sin(a)
+                let lunge = cos(a)
+                // 沉胯压至贴地扑步
+                hip = (-1.0 + 3.5 * lunge, 6.8 + 0.8 * abs(sweep))
+                torsoLean = -0.36 - 0.10 * abs(sweep)
+                frontFoot = (-12.5, 14.5)         // 左腿前伸成低扑步
+                backFoot = (9.5, 14.5)            // 右腿屈蹲承重
+                // 枪身压低贴地 (-0.18 rad ~ -0.02 rad)，随腰左右低扫拨草
+                spearAngle = .pi - 0.14 + 0.10 * sweep
+                spearAnchor = (hip.0 + 4.0 - 4.5 * max(0, -lunge), hip.1 + 1.5 + 1.4 * sweep)
+                backHandDist = 6.5
+                frontHandDist = 23.0
+                whipFlex = sweep * 2.8
+                effectKind = 3
+                effectIntensity = 0.85
+
+            case .feiqiangDispatch:
+                // 飞枪传书：0..0.35 后坐拉满蓄势 -> 0.35..0.75 猛然斜上穿云刺出 -> 0.75..1.0 回落归位
+                if phase < 0.35 {
+                    let u = phase / 0.35
+                    let pull = sin(u * .pi * 0.5)
+                    hip = (3.5 * pull, 3.6 + 1.2 * pull)
+                    torsoLean = 0.16 * pull
+                    frontFoot = (-8.0, 14.5)
+                    backFoot = (10.0, 14.5)
+                    spearAngle = .pi + 0.38
+                    spearAnchor = (hip.0 + 6.5 * pull, hip.1 - 2.0)
+                    backHandDist = 5.5
+                    frontHandDist = 22.0
+                    whipFlex = -1.5 * pull
+                    effectKind = 0
+                    effectIntensity = 0.45
+                } else if phase < 0.75 {
+                    let u = (phase - 0.35) / 0.40
+                    let shoot = 1.0 - pow(1.0 - min(1.0, u * 1.6), 3.0)
+                    hip = (3.5 - 8.5 * shoot, 4.8 - 1.5 * shoot)
+                    torsoLean = 0.16 - 0.42 * shoot
+                    frontFoot = (-8.0 - 2.5 * shoot, 14.5)
+                    backFoot = (10.0 + 1.5 * shoot, 14.5)
+                    spearAngle = .pi + 0.38 + 0.14 * shoot // 斜上穿云！
+                    spearAnchor = (hip.0 + 6.5 - 16.5 * shoot, hip.1 - 2.0 - 6.5 * shoot)
+                    backHandDist = 5.0
+                    frontHandDist = 21.0 - 4.0 * shoot
+                    whipFlex = sin(u * 8.0 * .pi) * (1.0 - u) * 3.0
+                    effectKind = 4
+                    effectIntensity = shoot
+                } else {
+                    let u = (phase - 0.75) / 0.25
+                    let e = u * u * (3.0 - 2.0 * u)
+                    hip = (-5.0 * (1.0 - e), 3.3 * (1.0 - e) + 3.6 * e)
+                    torsoLean = -0.26 * (1.0 - e)
+                    frontFoot = (-10.5 * (1.0 - e) - 8.0 * e, 14.5)
+                    backFoot = (11.5 * (1.0 - e) + 10.0 * e, 14.5)
+                    spearAngle = .pi + 0.52 * (1.0 - e) + 0.38 * e
+                    spearAnchor = (hip.0 - 10.0 * (1.0 - e), hip.1 - 8.5 * (1.0 - e) - 2.0 * e)
+                    backHandDist = 5.0 + 0.5 * e
+                    frontHandDist = 17.0 + 5.0 * e
+                    whipFlex = sin(u * 4.0 * .pi) * 1.6
+                    effectKind = 0
+                    effectIntensity = 0.4
+                }
             }
 
-            let hip = pt(lunge * 0.55, 3.0 + abs(lunge) * 0.22)
-            let shoulder = pt(lunge * 0.85 - 1.5, -6.5 + abs(lunge) * 0.2)
-            let head = pt(lunge * 0.95 - 2.2, -12.0 + abs(lunge) * 0.18)
+            // 由重心与躯干前倾角推算肩部、头部
+            let torsoLen = 9.6
+            let shoulder = (hip.0 + sin(torsoLean) * torsoLen, hip.1 - cos(torsoLean) * torsoLen)
+            let head = (shoulder.0 + sin(torsoLean * 0.7) * 5.4, shoulder.1 - cos(torsoLean * 0.7) * 5.4)
 
-            // 飘扬蓝色武者长发带（向右侧脑后飘飞）
+            // 丈二六合大枪几何（全长 ~88pt，远超浮窗卡片边界！）
+            let dx = cos(spearAngle), dy = sin(spearAngle)
+            let nx = -dy, ny = dx
+            let butt = (spearAnchor.0 - dx * 18.0, spearAnchor.1 - dy * 18.0)
+            let backHand = (butt.0 + dx * (18.0 + backHandDist * 0.4), butt.1 + dy * (18.0 + backHandDist * 0.4))
+            let frontHand = (butt.0 + dx * (18.0 + frontHandDist), butt.1 + dy * (18.0 + frontHandDist))
+            let shaftLen = 76.0
+            let neck = (butt.0 + dx * shaftLen + nx * (whipFlex * 0.45), butt.1 + dy * shaftLen + ny * (whipFlex * 0.45))
+            let tip = (neck.0 + dx * 11.5, neck.1 + dy * 11.5)
+
+            // 二连杆逆向运动学：计算真实膝盖与手肘关节！
+            let frontKnee = solveIK2D(root: hip, target: frontFoot, l1: 7.5, l2: 7.5, bendSign: 1.0)
+            let backKnee = solveIK2D(root: hip, target: backFoot, l1: 7.5, l2: 7.5, bendSign: 1.0)
+            let backElbow = solveIK2D(root: shoulder, target: backHand, l1: 6.4, l2: 6.4, bendSign: -1.0)
+            let frontElbow = solveIK2D(root: shoulder, target: frontHand, l1: 6.4, l2: 6.4, bendSign: -1.0)
+
+            // 飘扬蓝色武者长发带（随身法冲势向后飘飞）
             let wave = sin(phase * 4.0 * .pi)
             var ribbon = Path()
-            ribbon.move(to: pt(lunge * 0.9 + 1.0, -12.5))
+            ribbon.move(to: pt(head.0 + 2.8, head.1 - 0.5))
             ribbon.addQuadCurve(
-                to: pt(lunge * 0.5 + 14.0, -9.5 + wave * 3.0),
-                control: pt(lunge * 0.7 + 8.0, -15.5 - wave * 2.0)
+                to: pt(head.0 + 15.0 - torsoLean * 8.0, head.1 + 2.5 + wave * 2.8),
+                control: pt(head.0 + 9.0, head.1 - 3.2 - wave * 2.0)
             )
             ctx.stroke(ribbon, with: .color(accent), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
 
-            // 头部 + 六合大枪低沉弓步（前弓后绷，肩胯相合）
-            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+            // 头部 + 躯干 + 真实弓步/扑步/提膝下盘
+            ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.2 * s, y: pt(head).y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
             var body = Path()
-            body.move(to: shoulder); body.addLine(to: hip)
-            // 前弓腿（朝左扎枪方向蹬弓）
-            body.move(to: hip); body.addLine(to: pt(lunge * 0.8 - 6.5, 8.5)); body.addLine(to: pt(lunge * 0.7 - 9.0, 14.5))
-            // 后绷腿（稳扎马步发力）
-            body.move(to: hip); body.addLine(to: pt(5.5, 9.0)); body.addLine(to: pt(10.5, 14.5))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(hip))
+            body.move(to: pt(hip)); body.addLine(to: pt(frontKnee)); body.addLine(to: pt(frontFoot))
+            body.move(to: pt(hip)); body.addLine(to: pt(backKnee)); body.addLine(to: pt(backFoot))
             ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-            // 丈二六合大枪超长几何（全长 ~88pt，远超浮窗卡片边界！）
-            let dx = cos(spearAngle), dy = sin(spearAngle)
-            let nx = -dy, ny = dx
-            let handBackX = lunge * 0.5 + 3.0
-            let handBackY = -3.0 + abs(lunge) * 0.15
-            let baseX = handBackX + dx * thrustLen * 0.45
-            let baseY = handBackY + dy * thrustLen * 0.45
-
-            let buttX = baseX - dx * 22.0
-            let buttY = baseY - dy * 22.0
-            let handFrontX = baseX + dx * 12.0
-            let handFrontY = baseY + dy * 12.0
-            let neckX = baseX + dx * (54.0 + thrustLen * 0.42)
-            let neckY = baseY + dy * (54.0 + thrustLen * 0.42) + whipFlex * 0.5
-            let tipX  = neckX + dx * 11.5
-            let tipY  = neckY + dy * 11.5
-
-            // 双手紧握大枪（后手把底、前手托中）
-            var arms = Path()
-            arms.move(to: shoulder); arms.addLine(to: pt(handBackX, handBackY))
-            arms.move(to: shoulder); arms.addLine(to: pt(handFrontX, handFrontY))
-            ctx.stroke(arms, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-
-            // 扎枪螺旋破风枪芒 / 拦拿枪花弧光
-            if isThrusting {
-                for offset in [-3.2, 0.0, 3.2] {
+            // 招式专属气劲光效
+            switch effectKind {
+            case 1, 4: // 中平长扎 / 飞枪传书：高速破风直线枪芒
+                for offset in [-3.4, 0.0, 3.4] {
                     var streak = Path()
-                    streak.move(to: pt(neckX - dx * 22.0 + nx * offset, neckY - dy * 22.0 + ny * offset))
-                    streak.addLine(to: pt(tipX + dx * 6.0 + nx * offset * 0.4, tipY + dy * 6.0 + ny * offset * 0.4))
-                    ctx.stroke(streak, with: .color(accent.opacity(offset == 0 ? 0.72 : 0.40)), style: StrokeStyle(lineWidth: (offset == 0 ? 2.2 : 1.3) * s, lineCap: .round))
+                    streak.move(to: pt(neck.0 - dx * 24.0 + nx * offset, neck.1 - dy * 24.0 + ny * offset))
+                    streak.addLine(to: pt(tip.0 + dx * 7.0 + nx * offset * 0.35, tip.1 + dy * 7.0 + ny * offset * 0.35))
+                    let op = (offset == 0 ? 0.78 : 0.42) * effectIntensity
+                    ctx.stroke(streak, with: .color(accent.opacity(op)), style: StrokeStyle(lineWidth: (offset == 0 ? 2.3 : 1.3) * s, lineCap: .round))
                 }
-            } else {
-                var swirl = Path()
-                swirl.addArc(
-                    center: pt(neckX - dx * 6, neckY - dy * 6),
-                    radius: 10.5 * s,
-                    startAngle: .radians(phase * 6.0 * .pi),
-                    endAngle: .radians(phase * 6.0 * .pi + 2.4),
+            case 2: // 青龙献爪：自右上向左下的凌厉劈砸月牙弧光
+                var slash = Path()
+                slash.addArc(
+                    center: pt(spearAnchor),
+                    radius: 66.0 * s,
+                    startAngle: .radians(.pi - 0.30),
+                    endAngle: .radians(.pi + 0.78),
                     clockwise: false
                 )
-                ctx.stroke(swirl, with: .color(accent.opacity(0.60)), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
+                ctx.stroke(slash, with: .color(accent.opacity(0.68 * effectIntensity)), style: StrokeStyle(lineWidth: 2.6 * s, lineCap: .round))
+            case 3: // 拨草寻蛇：贴地青色横扫风痕
+                for dyOff in [-2.0, 2.0] {
+                    var gust = Path()
+                    gust.move(to: pt(tip.0 + 18.0, tip.1 + dyOff))
+                    gust.addQuadCurve(to: pt(tip.0 - 8.0, tip.1 + dyOff - 1.5), control: pt(tip.0 + 5.0, tip.1 + dyOff + 3.0))
+                    ctx.stroke(gust, with: .color(accent.opacity(0.58 * effectIntensity)), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
+                }
+            default: // 拦拿画圆 / 怀中抱月：紧致枪花螺旋弧光
+                var swirl = Path()
+                swirl.addArc(
+                    center: pt(neck.0 - dx * 5.0, neck.1 - dy * 5.0),
+                    radius: 10.0 * s,
+                    startAngle: .radians(phase * 6.0 * .pi),
+                    endAngle: .radians(phase * 6.0 * .pi + 2.6),
+                    clockwise: false
+                )
+                ctx.stroke(swirl, with: .color(accent.opacity(0.65 * effectIntensity)), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
             }
 
             // 带弹性微弯的白蜡大枪杆
             var shaft = Path()
-            shaft.move(to: pt(buttX, buttY))
+            shaft.move(to: pt(butt))
             shaft.addQuadCurve(
-                to: pt(neckX, neckY),
-                control: pt((buttX + neckX) * 0.5 + nx * whipFlex, (buttY + neckY) * 0.5 + ny * whipFlex)
+                to: pt(neck),
+                control: pt((butt.0 + neck.0) * 0.5 + nx * whipFlex, (butt.1 + neck.1) * 0.5 + ny * whipFlex)
             )
             ctx.stroke(shaft, with: .color(wood), style: StrokeStyle(lineWidth: 2.1 * s, lineCap: .round))
 
+            // 双手（含真实屈肘）紧握大枪：后手把底、前手滑杆托枪
+            var arms = Path()
+            arms.move(to: pt(shoulder)); arms.addLine(to: pt(backElbow)); arms.addLine(to: pt(backHand))
+            arms.move(to: pt(shoulder)); arms.addLine(to: pt(frontElbow)); arms.addLine(to: pt(frontHand))
+            ctx.stroke(arms, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
             // 亮银大枪头
             var blade = Path()
-            blade.move(to: pt(tipX, tipY))
-            blade.addLine(to: pt(neckX + nx * 2.8, neckY + ny * 2.8))
-            blade.addLine(to: pt(neckX - nx * 2.8, neckY - ny * 2.8))
+            blade.move(to: pt(tip))
+            blade.addLine(to: pt(neck.0 + nx * 2.8, neck.1 + ny * 2.8))
+            blade.addLine(to: pt(neck.0 - nx * 2.8, neck.1 - ny * 2.8))
             blade.closeSubpath()
             ctx.fill(blade, with: .color(.white))
 
-            // 烈焰五缕长红缨（随大枪扎刺向后猎猎飘飞！）
+            // 烈焰五缕长红缨（随大枪冲势与抖劲猎猎飘飞）
             let tasselWhip = sin(phase * 8.0 * .pi) * 2.4
+            let isFast = (effectKind == 1 || effectKind == 2 || effectKind == 4)
             for spread in [-3.4, -1.7, 0.0, 1.7, 3.4] {
                 var strand = Path()
-                strand.move(to: pt(neckX, neckY))
-                let len = isThrusting ? 14.0 : 10.5
-                let ex = neckX - dx * len + nx * (spread + tasselWhip * 0.4)
-                let ey = neckY - dy * len + ny * (spread + tasselWhip * 0.4) + 2.8
-                let cx2 = neckX - dx * (len * 0.48) + nx * (spread * 0.5 - tasselWhip * 0.3)
-                let cy2 = neckY - dy * (len * 0.48) + ny * (spread * 0.5 - tasselWhip * 0.3) + 1.2
+                strand.move(to: pt(neck))
+                let len = isFast ? 14.5 : 10.5
+                let ex = neck.0 - dx * len + nx * (spread + tasselWhip * 0.4)
+                let ey = neck.1 - dy * len + ny * (spread + tasselWhip * 0.4) + 2.6
+                let cx2 = neck.0 - dx * (len * 0.48) + nx * (spread * 0.5 - tasselWhip * 0.3)
+                let cy2 = neck.1 - dy * (len * 0.48) + ny * (spread * 0.5 - tasselWhip * 0.3) + 1.2
                 strand.addQuadCurve(to: pt(ex, ey), control: pt(cx2, cy2))
                 ctx.stroke(strand, with: .color(crimson), style: StrokeStyle(lineWidth: 1.65 * s, lineCap: .round))
             }
@@ -1001,24 +1272,27 @@ struct SpearFighterView: View {
 
 struct SwordFighterView: View {
     let active: Bool
+    let moveName: String?
     let layoutSize: CGFloat
     let scale: CGFloat
     let forcePhase: Double?
 
     var body: some View {
         let shouldAnimate = active && (forcePhase == nil)
-        let canvasW = 220 * scale
+        let canvasW = 224 * scale
         let canvasH = 128 * scale
+        let move = TaijiSwordMove(label: moveName)
         ZStack {
             if active || forcePhase != nil {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
-                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0)
-                    taijiSwordCanvas(phase: phase, fighting: true)
+                    let period: Double = (move == .listenEnergy) ? 3.6 : 2.9
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
+                    taijiSwordCanvas(phase: phase, fighting: true, move: move)
                 }
                 .frame(width: canvasW, height: canvasH)
                 .allowsHitTesting(false)
             } else {
-                taijiSwordCanvas(phase: 0, fighting: false)
+                taijiSwordCanvas(phase: 0, fighting: false, move: move)
                     .frame(width: canvasW, height: canvasH)
                     .allowsHitTesting(false)
             }
@@ -1026,14 +1300,128 @@ struct SwordFighterView: View {
         .frame(width: layoutSize, height: layoutSize)
     }
 
-    private func taijiSwordCanvas(phase: Double, fighting: Bool) -> some View {
+    private struct TaijiPose {
+        let hip: (Double, Double)
+        let torsoLean: Double
+        let backFoot: (Double, Double)
+        let frontFoot: (Double, Double)
+        let swordHand: (Double, Double)
+        let fingerHand: (Double, Double)
+        let swordAngle: Double
+    }
+
+    private func evalTaijiPose(phase: Double, move: TaijiSwordMove) -> TaijiPose {
+        let twoPi = 2.0 * .pi
+        let a = phase * twoPi
+
+        switch move {
+        case .cloudSword:
+            // 太极云剑：虚实移步、腰带右手画 ∞ 字平云抹剑 + 挑剑，左手剑指画弧相合
+            let shiftX = sin(a) * 4.2
+            let sinkY = 3.2 + 1.4 * cos(a * 2.0)
+            let hip = (shiftX * 0.65, sinkY)
+            let torsoLean = 0.08 + 0.10 * sin(a)
+            let backFoot = (-9.2, 14.5)
+            let frontFoot = (10.0 + shiftX * 0.35, 14.5)
+            let swordHand = (hip.0 + 7.5 + cos(a) * 4.2, hip.1 - 8.2 + sin(a * 2.0) * 3.8)
+            let fingerHand = (hip.0 - 9.0 - cos(a) * 3.8, hip.1 - 10.5 + sin(a) * 4.2)
+            let swordAngle = -0.35 - 0.72 * sin(a) + 0.18 * cos(a * 2.0)
+            return TaijiPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, swordHand: swordHand, fingerHand: fingerHand, swordAngle: swordAngle)
+
+        case .immortalPoint:
+            // 仙人指路：0..0.34 后坐收剑蓄劲 -> 0.34..0.76 弓步沉肩直指平刺 -> 0.76..1.0 缓收归势
+            let p: Double
+            if phase < 0.34 {
+                p = 0.15 * sin((phase / 0.34) * .pi)
+            } else if phase < 0.76 {
+                let u = (phase - 0.34) / 0.42
+                p = 1.0 - pow(1.0 - min(1.0, u * 1.45), 3.0)
+            } else {
+                let u = (phase - 0.76) / 0.24
+                p = 1.0 - (u * u * (3.0 - 2.0 * u))
+            }
+            let hip = (-2.2 + 7.2 * p, 3.2 + 1.8 * p)
+            let torsoLean = -0.05 + 0.24 * p
+            let backFoot = (-10.2, 14.5)
+            let frontFoot = (8.0 + 3.2 * p, 14.5)
+            // 持剑右手自腰际沿水平稳稳刺出（剑尖略上扬 6°，沉肩坠肘）
+            let swordHand = (hip.0 + 2.5 + 8.8 * p, hip.1 - 5.5 - 2.6 * p)
+            // 左手太极剑指：收剑时附于右腕，刺出时高架于左额前上方呼应！
+            let fingerHand = (hip.0 - 2.5 - 5.8 * p, hip.1 - 6.5 - 7.5 * p)
+            let swordAngle = -0.35 + 0.25 * p // 蓄势微斜 -> 刺出平直指路 (-0.10 rad)
+            return TaijiPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, swordHand: swordHand, fingerHand: fingerHand, swordAngle: swordAngle)
+
+        case .swallowWater:
+            // 燕子抄水：0..0.38 沉胯下潜仆步低抄 -> 0.38..0.76 由低向高顺水大弧挑起 -> 0.76..1.0 轻灵收势
+            let dip: Double
+            let scoop: Double
+            if phase < 0.38 {
+                let u = phase / 0.38
+                dip = u * u * (3.0 - 2.0 * u)
+                scoop = 0.0
+            } else if phase < 0.76 {
+                let u = (phase - 0.38) / 0.38
+                let e = u * u * (3.0 - 2.0 * u)
+                dip = 1.0 - 0.65 * e
+                scoop = e
+            } else {
+                let u = (phase - 0.76) / 0.24
+                let e = u * u * (3.0 - 2.0 * u)
+                dip = 0.35 * (1.0 - e)
+                scoop = 1.0 - e
+            }
+            // 下潜极低仆步（hip.y 沉至 7.2），随即随挑剑升起
+            let hip = (-2.0 + 5.8 * scoop, 3.0 + 4.2 * dip)
+            let torsoLean = 0.12 + 0.28 * dip - 0.16 * scoop
+            let backFoot = (-10.0, 14.5)
+            let frontFoot = (11.8, 14.5) // 仆步右腿铺展
+            // 右手由低水面(hip.y+1.8) 抄水大弧挑至高处(hip.y-10.5)
+            let swordHand = (hip.0 + 4.5 + 6.5 * scoop, hip.1 + 1.5 * dip - 10.5 * scoop - 2.0 * (1.0 - dip))
+            // 左手剑指后上方舒展平衡
+            let fingerHand = (hip.0 - 9.5, hip.1 - 7.5 - 4.0 * dip)
+            // 剑身由低斜(+0.48 rad 贴水) 大弧挑起至右上(-0.98 rad)！
+            let swordAngle = 0.45 * dip - 0.98 * scoop - 0.15 * (1.0 - dip)
+            return TaijiPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, swordHand: swordHand, fingerHand: fingerHand, swordAngle: swordAngle)
+
+        case .cloudReturn:
+            // 云剑回传：重心后移成虚步，右手由右前向左上大圆弧回撩送剑，左手剑指收于胸前
+            let sway = sin(a)
+            let hip = (-1.5 - 2.8 * sway, 3.4 + 1.0 * abs(sway))
+            let torsoLean = -0.10 - 0.12 * sway
+            let backFoot = (-8.5, 14.5)
+            let frontFoot = (9.5, 14.5)
+            let swordHand = (hip.0 + 6.5 - 4.5 * sway, hip.1 - 9.5 - 2.5 * cos(a))
+            let fingerHand = (hip.0 - 4.0 + 2.5 * sway, hip.1 - 6.5)
+            // 剑尖向左上方回撩云送
+            let swordAngle = -0.85 - 0.55 * sway
+            return TaijiPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, swordHand: swordHand, fingerHand: fingerHand, swordAngle: swordAngle)
+
+        case .listenEnergy:
+            // 太极听劲：沉稳半马步，剑尖斜立微画阴阳太极圈，左手剑指轻搭右前臂内侧“扶腕听劲”
+            let microX = cos(a) * 1.8
+            let microY = sin(a) * 1.6
+            let hip = (0.0 + microX * 0.4, 3.8 + 0.6 * sin(a * 2.0))
+            let torsoLean = 0.04
+            let backFoot = (-8.5, 14.5)
+            let frontFoot = (8.8, 14.5)
+            let swordHand = (hip.0 + 8.0 + microX, hip.1 - 7.0 + microY)
+            // 左手剑指紧贴右腕内侧扶腕听劲
+            let fingerHand = (swordHand.0 - 4.2, swordHand.1 + 1.4)
+            let swordAngle = -0.78 + 0.16 * sin(a)
+            return TaijiPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, swordHand: swordHand, fingerHand: fingerHand, swordAngle: swordAngle)
+        }
+    }
+
+    private func taijiSwordCanvas(phase: Double, fighting: Bool, move: TaijiSwordMove) -> some View {
         Canvas { ctx, sz in
             let s = scale
-            // 人物基准偏左一点，留出大面积右侧与上方空间让太极长剑与飘逸剑穗优雅探出浮窗外框！
             let cx = sz.width * 0.44
             let cy = sz.height * 0.58
             func pt(_ x: Double, _ y: Double) -> CGPoint {
                 CGPoint(x: cx + x * s, y: cy + y * s)
+            }
+            func pt(_ p: (Double, Double)) -> CGPoint {
+                CGPoint(x: cx + p.0 * s, y: cy + p.1 * s)
             }
 
             let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
@@ -1042,94 +1430,94 @@ struct SwordFighterView: View {
             let lw = max(1.6, 2.0 * s)
 
             if !fighting {
-                // 待命：太极起势 · 左手反抱长剑静立（剑尖优雅高出卡片顶边）
-                let head = pt(0, -13)
-                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.4 * s, y: head.y - 3.4 * s, width: 6.8 * s, height: 6.8 * s)), with: .color(bodyColor), lineWidth: lw)
+                // 待命：太极起势 · 负剑静立
+                let hip = (0.0, 2.8)
+                let shoulder = (0.0, -6.8)
+                let head = (0.0, -12.6)
+                let backFoot = (-4.5, 14.5)
+                let frontFoot = (4.5, 14.5)
+                let backKnee = solveIK2D(root: hip, target: backFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let frontKnee = solveIK2D(root: hip, target: frontFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let swordHand = (7.2, -1.5)
+                let fingerHand = (-6.2, 1.0)
+                let swordElbow = solveIK2D(root: shoulder, target: swordHand, l1: 6.2, l2: 6.2, bendSign: 1.0)
+                let fingerElbow = solveIK2D(root: shoulder, target: fingerHand, l1: 6.2, l2: 6.2, bendSign: -1.0)
+
+                ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.3 * s, y: pt(head).y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
                 var stick = Path()
-                stick.move(to: pt(0, -9.5)); stick.addLine(to: pt(0, 3))
-                stick.move(to: pt(0, 3)); stick.addLine(to: pt(-4, 14))
-                stick.move(to: pt(0, 3)); stick.addLine(to: pt(4, 14))
-                stick.move(to: pt(0, -6)); stick.addLine(to: pt(7, -1))
-                stick.move(to: pt(0, -6)); stick.addLine(to: pt(-6, 1))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(hip))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(backKnee)); stick.addLine(to: pt(backFoot))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(frontKnee)); stick.addLine(to: pt(frontFoot))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(swordElbow)); stick.addLine(to: pt(swordHand))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(fingerElbow)); stick.addLine(to: pt(fingerHand))
                 ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-                // 抱持长剑直指右上
-                var blade = Path(); blade.move(to: pt(7, -1)); blade.addLine(to: pt(20, -37))
+                var blade = Path(); blade.move(to: pt(swordHand)); blade.addLine(to: pt(20.0, -37.0))
                 ctx.stroke(blade, with: .color(.white.opacity(0.88)), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
-                var guardP = Path(); guardP.move(to: pt(4.2, -2.0)); guardP.addLine(to: pt(9.8, 0.2))
+                var guardP = Path(); guardP.move(to: pt(4.4, -2.5)); guardP.addLine(to: pt(10.0, -0.3))
                 ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.2 * s, lineCap: .round))
-                var tassel = Path(); tassel.move(to: pt(6, 2)); tassel.addQuadCurve(to: pt(12, 13), control: pt(5, 8))
+                var tassel = Path(); tassel.move(to: pt(6.2, 1.5)); tassel.addQuadCurve(to: pt(12.0, 12.5), control: pt(5.0, 7.5))
                 ctx.stroke(tassel, with: .color(gold.opacity(0.85)), style: StrokeStyle(lineWidth: 1.4 * s, lineCap: .round))
                 return
             }
 
-            // 太极剑：圆活连绵 ∞ 字云剑 + 仙人指路（剑尖向右上方优雅探出浮窗外框！）
+            let pose = evalTaijiPose(phase: phase, move: move)
+            let torsoLen = 9.6
+            let shoulder = (pose.hip.0 + sin(pose.torsoLean) * torsoLen, pose.hip.1 - cos(pose.torsoLean) * torsoLen)
+            let head = (shoulder.0 + sin(pose.torsoLean * 0.65) * 5.4, shoulder.1 - cos(pose.torsoLean * 0.65) * 5.4)
+
+            // 二连杆逆向运动学：计算真实屈膝（弓步/虚步/仆步）与沉肩坠肘！
+            let backKnee = solveIK2D(root: pose.hip, target: pose.backFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let frontKnee = solveIK2D(root: pose.hip, target: pose.frontFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let swordElbow = solveIK2D(root: shoulder, target: pose.swordHand, l1: 6.6, l2: 6.6, bendSign: 1.0)
+            let fingerElbow = solveIK2D(root: shoulder, target: pose.fingerHand, l1: 6.4, l2: 6.4, bendSign: -1.0)
+
             let a = phase * 2.0 * .pi
-            let shiftX = sin(a) * 4.5          // 虚实重心柔滑左右移步
-            let sinkY  = 1.2 + 1.4 * cos(a * 2.0) // 沉肩坠肘、绵软起伏
 
-            // 太极剑身角度：在右上(-0.95 rad)与右平(0.35 rad)之间做 ∞ 字云剑弧线运转
-            let swordAngle = -0.35 - 0.72 * sin(a) + 0.18 * cos(a * 2.0)
-
-            let hip = pt(shiftX * 0.55, 3.0 + sinkY)
-            let shoulder = pt(shiftX * 0.75 + 1.2, -6.5 + sinkY * 0.8)
-            let head = pt(shiftX * 0.85 + 1.5, -12.0 + sinkY * 0.7)
-
-            // 飘逸翡翠长发带（向左后方如流水轻扬）
+            // 飘逸翡翠长发带
             var ribbon = Path()
-            ribbon.move(to: pt(shiftX * 0.85 - 1.5, -12.5 + sinkY * 0.7))
+            ribbon.move(to: pt(head.0 - 2.8, head.1 - 0.5))
             ribbon.addQuadCurve(
-                to: pt(shiftX * 0.4 - 14.5, -9.5 + sin(a * 2.0) * 3.0),
-                control: pt(shiftX * 0.6 - 8.0, -16.0 - cos(a * 2.0) * 2.2)
+                to: pt(head.0 - 14.5 - pose.torsoLean * 6.0, head.1 + 2.5 + sin(a * 2.0) * 2.8),
+                control: pt(head.0 - 8.5, head.1 - 3.5 - cos(a * 2.0) * 2.2)
             )
             ctx.stroke(ribbon, with: .color(jade), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
 
-            // 头部与太极虚步/仆步
-            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+            // 头部 + 躯干 + 虚实分明太极步法 + 左手太极剑指
+            ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.2 * s, y: pt(head).y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
             var body = Path()
-            body.move(to: shoulder); body.addLine(to: hip)
-            // 后支撑腿微屈沉稳
-            body.move(to: hip); body.addLine(to: pt(-5.5 + shiftX * 0.3, 8.8)); body.addLine(to: pt(-9.5, 14.5))
-            // 前虚步轻灵点地
-            body.move(to: hip); body.addLine(to: pt(6.5 + shiftX * 0.6, 8.2)); body.addLine(to: pt(10.5 + shiftX * 0.4, 14.5))
-            // 左手太极剑指：随剑势优雅托举/后展呼应
-            let fingerX = -9.5 - cos(a) * 4.5 + shiftX * 0.4
-            let fingerY = -8.5 + sin(a) * 5.0
-            body.move(to: shoulder); body.addLine(to: pt((shiftX * 0.75 + fingerX) * 0.5, -4.0 + sinkY)); body.addLine(to: pt(fingerX, fingerY))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(pose.hip))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(backKnee)); body.addLine(to: pt(pose.backFoot))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(frontKnee)); body.addLine(to: pt(pose.frontFoot))
+            // 左手太极剑指臂
+            body.move(to: pt(shoulder)); body.addLine(to: pt(fingerElbow)); body.addLine(to: pt(pose.fingerHand))
+            // 右手持剑臂（沉肩坠肘）
+            body.move(to: pt(shoulder)); body.addLine(to: pt(swordElbow)); body.addLine(to: pt(pose.swordHand))
             ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-            // 持剑右手随腰画圆（太极云剑轨迹）
-            let handX = 8.5 + shiftX * 0.9 + cos(a) * 5.2
-            let handY = -5.5 + sinkY + sin(a * 2.0) * 3.8
-            var swordArm = Path()
-            swordArm.move(to: shoulder)
-            swordArm.addQuadCurve(
-                to: pt(handX, handY),
-                control: pt((shiftX * 0.75 + handX) * 0.5 + 1.0, -2.5 + sinkY)
-            )
-            ctx.stroke(swordArm, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+            // 左手太极剑指指尖微光点缀
+            let fdx = pose.fingerHand.0 - fingerElbow.0
+            let fdy = pose.fingerHand.1 - fingerElbow.1
+            let flen = max(0.1, hypot(fdx, fdy))
+            var swordFingers = Path()
+            swordFingers.move(to: pt(pose.fingerHand))
+            swordFingers.addLine(to: pt(pose.fingerHand.0 + fdx / flen * 2.6, pose.fingerHand.1 + fdy / flen * 2.6))
+            ctx.stroke(swordFingers, with: .color(jade.opacity(0.95)), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
 
-            // 超长修长太极剑（剑身长达 76pt，剑尖与太极剑气潇洒挑出浮窗右侧外框！）
-            let dx = cos(swordAngle), dy = sin(swordAngle)
+            // 超长修长太极剑（剑身 76pt，探出浮窗右侧外框）
+            let dx = cos(pose.swordAngle), dy = sin(pose.swordAngle)
             let nx = -dy, ny = dx
-            let pommelX = handX - dx * 6.5
-            let pommelY = handY - dy * 6.5
+            let pommel = (pose.swordHand.0 - dx * 6.5, pose.swordHand.1 - dy * 6.5)
             let bladeLen = 76.0
-            let tipX = handX + dx * bladeLen
-            let tipY = handY + dy * bladeLen
+            let tip = (pose.swordHand.0 + dx * bladeLen, pose.swordHand.1 + dy * bladeLen)
 
-            // 太极双鱼 S 形柔和发光剑气轨迹（随剑尖流动）
+            // 真实运动轨迹采样：每个招式自然生成对应剑气弧光（云剑S弧 / 仙人直刺芒 / 燕子抄水浪弧）
             var taijiTrail = Path()
             for step in 0...14 {
-                let back = Double(step) * 0.032
-                let pa = (phase - back) * 2.0 * .pi
-                let pxShift = sin(pa) * 4.5
-                let pySink = 1.2 + 1.4 * cos(pa * 2.0)
-                let pAng = -0.35 - 0.72 * sin(pa) + 0.18 * cos(pa * 2.0)
-                let pHx = 8.5 + pxShift * 0.9 + cos(pa) * 5.2
-                let pHy = -5.5 + pySink + sin(pa * 2.0) * 3.8
-                let pTx = pHx + cos(pAng) * bladeLen
-                let pTy = pHy + sin(pAng) * bladeLen
+                let backPhase = (phase - Double(step) * 0.028 + 1.0).truncatingRemainder(dividingBy: 1.0)
+                let pp = evalTaijiPose(phase: backPhase, move: move)
+                let pTx = pp.swordHand.0 + cos(pp.swordAngle) * bladeLen
+                let pTy = pp.swordHand.1 + sin(pp.swordAngle) * bladeLen
                 if step == 0 { taijiTrail.move(to: pt(pTx, pTy)) }
                 else { taijiTrail.addLine(to: pt(pTx, pTy)) }
             }
@@ -1137,37 +1525,37 @@ struct SwordFighterView: View {
                 taijiTrail,
                 with: .linearGradient(
                     Gradient(colors: [jade.opacity(0.92), gold.opacity(0.55), jade.opacity(0.0)]),
-                    startPoint: pt(tipX, tipY),
-                    endPoint: pt(handX, handY)
+                    startPoint: pt(tip),
+                    endPoint: pt(pose.swordHand)
                 ),
-                style: StrokeStyle(lineWidth: 2.8 * s, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(lineWidth: 2.7 * s, lineCap: .round, lineJoin: .round)
             )
 
-            // 飘逸金色太极长剑穗（系于剑首，在空中画出灵动 S 形长曲线！）
+            // 飘逸金色太极长剑穗（随剑势延迟甩动）
             let tasselWave = sin(a * 2.0 - 0.9)
             var tassel = Path()
-            tassel.move(to: pt(pommelX, pommelY))
+            tassel.move(to: pt(pommel))
             tassel.addCurve(
-                to: pt(pommelX - dx * 12.0 - 5.0, pommelY + 17.5 + tasselWave * 3.0),
-                control1: pt(pommelX - dx * 6.0 + tasselWave * 5.0, pommelY + 6.5),
-                control2: pt(pommelX - dx * 10.0 - tasselWave * 6.0, pommelY + 12.5)
+                to: pt(pommel.0 - dx * 12.0 - 5.0, pommel.1 + 17.5 + tasselWave * 3.0),
+                control1: pt(pommel.0 - dx * 6.0 + tasselWave * 5.0, pommel.1 + 6.5),
+                control2: pt(pommel.0 - dx * 10.0 - tasselWave * 6.0, pommel.1 + 12.5)
             )
             ctx.stroke(tassel, with: .color(gold.opacity(0.92)), style: StrokeStyle(lineWidth: 1.65 * s, lineCap: .round))
 
-            // 剑柄 + 亮银修长太极剑刃 + 金色云纹剑格
-            var hilt = Path(); hilt.move(to: pt(pommelX, pommelY)); hilt.addLine(to: pt(handX + dx * 2.0, handY + dy * 2.0))
+            // 剑柄 + 亮银修长剑刃 + 金色云纹剑格
+            var hilt = Path(); hilt.move(to: pt(pommel)); hilt.addLine(to: pt(pose.swordHand.0 + dx * 2.0, pose.swordHand.1 + dy * 2.0))
             ctx.stroke(hilt, with: .color(Color(white: 0.45)), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
 
             var blade = Path()
-            blade.move(to: pt(handX + dx * 2.0 + nx * 1.35, handY + dy * 2.0 + ny * 1.35))
-            blade.addLine(to: pt(tipX, tipY))
-            blade.addLine(to: pt(handX + dx * 2.0 - nx * 1.35, handY + dy * 2.0 - ny * 1.35))
+            blade.move(to: pt(pose.swordHand.0 + dx * 2.0 + nx * 1.35, pose.swordHand.1 + dy * 2.0 + ny * 1.35))
+            blade.addLine(to: pt(tip))
+            blade.addLine(to: pt(pose.swordHand.0 + dx * 2.0 - nx * 1.35, pose.swordHand.1 + dy * 2.0 - ny * 1.35))
             blade.closeSubpath()
             ctx.fill(blade, with: .color(.white))
 
             var guardP = Path()
-            guardP.move(to: pt(handX + dx * 2.2 + nx * 3.6, handY + dy * 2.2 + ny * 3.6))
-            guardP.addLine(to: pt(handX + dx * 2.2 - nx * 3.6, handY + dy * 2.2 - ny * 3.6))
+            guardP.move(to: pt(pose.swordHand.0 + dx * 2.2 + nx * 3.6, pose.swordHand.1 + dy * 2.2 + ny * 3.6))
+            guardP.addLine(to: pt(pose.swordHand.0 + dx * 2.2 - nx * 3.6, pose.swordHand.1 + dy * 2.2 - ny * 3.6))
             ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.2 * s, lineCap: .round))
         }
     }
@@ -1337,12 +1725,15 @@ struct LiveCollabCardView: View {
             }
 
             HStack(spacing: 6) {
+                let demoSpear = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SPEAR_MOVE"]
+                let spearMoveLabel = demoSpear ?? act.agyActionLabel ?? "中平长扎"
                 aiFighterCard(
                     title: "Antigravity",
                     subtitle: act.agyRunning
-                        ? "\(act.agyModelShort ?? "六合枪") · \(act.agyActionLabel ?? "中平长扎")"
+                        ? "\(act.agyModelShort ?? "六合枪") · \(spearMoveLabel)"
                         : "持枪待命",
                     active: act.agyRunning,
+                    moveName: spearMoveLabel,
                     accent: Color(red: 0.36, green: 0.74, blue: 1.0),
                     isSpear: true
                 )
@@ -1354,12 +1745,15 @@ struct LiveCollabCardView: View {
                     forcePreviewPhase: previewPhase
                 )
 
+                let demoSword = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SWORD_MOVE"]
+                let swordMoveLabel = demoSword ?? act.codexActionLabel ?? "太极云剑"
                 aiFighterCard(
                     title: "Codex",
                     subtitle: act.codexRunning
-                        ? "\(act.codexActionLabel ?? "太极云剑")\(act.codexWorktree ? " · 抄水" : "")"
+                        ? "\(swordMoveLabel)\(act.codexWorktree ? " · 抄水" : "")"
                         : (act.mcpConfigured ? "负剑待命" : "未接入 MCP"),
                     active: act.codexRunning,
+                    moveName: swordMoveLabel,
                     accent: Color(red: 0.22, green: 0.90, blue: 0.70),
                     isSpear: false
                 )
@@ -1421,12 +1815,12 @@ struct LiveCollabCardView: View {
         }
     }
 
-    private func aiFighterCard(title: String, subtitle: String, active: Bool, accent: Color, isSpear: Bool) -> some View {
+    private func aiFighterCard(title: String, subtitle: String, active: Bool, moveName: String?, accent: Color, isSpear: Bool) -> some View {
         VStack(spacing: 4) {
             if isSpear {
-                SpearFighterView(active: active, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
+                SpearFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
             } else {
-                SwordFighterView(active: active, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
+                SwordFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
             }
             HStack(spacing: 4) {
                 Circle()
@@ -1585,7 +1979,7 @@ struct QuotaDashboardView: View {
             HStack(spacing: 7) {
                 if vm.activity.mode == .collaborating {
                     HStack(spacing: 4) {
-                        SpearFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                        SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: previewPhase != nil)) { tl in
                             let p = previewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0)
                             let goRight = p < 0.5
@@ -1599,17 +1993,17 @@ struct QuotaDashboardView: View {
                                 .offset(x: xOff, y: goRight ? -1 : 1)
                                 .frame(width: 24)
                         }
-                        SwordFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                        SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     }
                     .fixedSize()
                 } else if vm.activity.mode == .antigravityBusy {
-                    SpearFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     Text(vm.activity.compactBadgeText)
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
                         .fixedSize()
                 } else if vm.activity.mode == .codexBusy {
-                    SwordFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     Text("Codex")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
