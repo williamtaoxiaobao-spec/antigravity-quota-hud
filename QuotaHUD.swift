@@ -788,146 +788,211 @@ struct HeaderIconButton: View {
     }
 }
 
-// MARK: - Minimalist Stick-Figure Martial Arts Animations (红缨枪 & 耍剑)
+// MARK: - Minimalist Martial Arts Animations (六合大枪 & 太极剑 · 可突破浮窗外框)
 
 struct SpearFighterView: View {
     let active: Bool
-    let size: CGFloat
+    let layoutSize: CGFloat
+    let scale: CGFloat
     let forcePhase: Double?
 
     var body: some View {
         let shouldAnimate = active && (forcePhase == nil)
-        if active || forcePhase != nil {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
-                let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.45) / 1.45)
-                spearCanvas(phase: phase, fighting: true)
+        let canvasW = 160 * scale
+        let canvasH = 112 * scale
+        ZStack {
+            if active || forcePhase != nil {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.3) / 2.3)
+                    liuheSpearCanvas(phase: phase, fighting: true)
+                }
+                .frame(width: canvasW, height: canvasH)
+                .allowsHitTesting(false)
+            } else {
+                liuheSpearCanvas(phase: 0, fighting: false)
+                    .frame(width: canvasW, height: canvasH)
+                    .allowsHitTesting(false)
             }
-            .frame(width: size, height: size)
-        } else {
-            spearCanvas(phase: 0, fighting: false)
-                .frame(width: size, height: size)
         }
+        .frame(width: layoutSize, height: layoutSize)
     }
 
-    private func spearCanvas(phase: Double, fighting: Bool) -> some View {
+    private func liuheSpearCanvas(phase: Double, fighting: Bool) -> some View {
         Canvas { ctx, sz in
-            let s = min(sz.width, sz.height) / 40.0
-            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-            let bodyColor = fighting ? Color.white : Color.white.opacity(0.65)
-            let accent = Color(red: 0.38, green: 0.76, blue: 1.0)
-            let crimson = Color(red: 0.98, green: 0.24, blue: 0.28)
-            let lw = max(1.6, 1.9 * s)
+            let s = scale
+            // 人物中心基准在画布偏右一点，留出大面积左上/左侧空间给丈二六合大枪突刺出浮窗外框！
+            let cx = sz.width * 0.56
+            let cy = sz.height * 0.58
+            func pt(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: cx + x * s, y: cy + y * s)
+            }
+
+            let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
+            let accent = Color(red: 0.36, green: 0.78, blue: 1.0)
+            let crimson = Color(red: 0.99, green: 0.22, blue: 0.26)
+            let wood = Color(red: 0.93, green: 0.78, blue: 0.52)
+            let lw = max(1.6, 2.0 * s)
 
             if !fighting {
-                // 待命：直立持红缨枪
-                let head = pt(15, 10)
-                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+                // 待命：直立斜倚丈二六合大枪（枪尖依然傲然高出卡片！）
+                let head = pt(0, -13)
+                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.4 * s, y: head.y - 3.4 * s, width: 6.8 * s, height: 6.8 * s)), with: .color(bodyColor), lineWidth: lw)
                 var stick = Path()
-                stick.move(to: pt(15, 13.5)); stick.addLine(to: pt(15, 25))
-                stick.move(to: pt(15, 25)); stick.addLine(to: pt(11, 35))
-                stick.move(to: pt(15, 25)); stick.addLine(to: pt(19, 35))
-                stick.move(to: pt(15, 16)); stick.addLine(to: pt(23, 19))
-                stick.move(to: pt(15, 17)); stick.addLine(to: pt(10, 22))
+                stick.move(to: pt(0, -9.5)); stick.addLine(to: pt(0, 3))
+                stick.move(to: pt(0, 3)); stick.addLine(to: pt(-4.5, 14))
+                stick.move(to: pt(0, 3)); stick.addLine(to: pt(4.5, 14))
+                stick.move(to: pt(0, -6)); stick.addLine(to: pt(-8.5, -2))
+                stick.move(to: pt(0, -6)); stick.addLine(to: pt(5.5, 0))
                 ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-                // 竖立红缨枪
-                var shaft = Path()
-                shaft.move(to: pt(24, 35)); shaft.addLine(to: pt(24, 7))
-                ctx.stroke(shaft, with: .color(Color(red: 0.85, green: 0.72, blue: 0.52)), style: StrokeStyle(lineWidth: 1.7 * s, lineCap: .round))
-                var tip = Path()
-                tip.move(to: pt(24, 2.5)); tip.addLine(to: pt(21.8, 8)); tip.addLine(to: pt(26.2, 8)); tip.closeSubpath()
-                ctx.fill(tip, with: .color(Color(white: 0.92)))
-                // 红缨
-                var tassel = Path()
-                tassel.move(to: pt(24, 8.2)); tassel.addLine(to: pt(20.5, 13))
-                tassel.move(to: pt(24, 8.2)); tassel.addLine(to: pt(24, 14))
-                tassel.move(to: pt(24, 8.2)); tassel.addLine(to: pt(27.2, 13))
-                ctx.stroke(tassel, with: .color(crimson), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
+                // 超长白蜡杆斜立（从脚旁直指左上方穿出卡片顶边）
+                let butt = pt(-5, 14)
+                let neck = pt(-21, -34)
+                let tip  = pt(-24, -44)
+                var shaft = Path(); shaft.move(to: butt); shaft.addLine(to: neck)
+                ctx.stroke(shaft, with: .color(wood), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+                var blade = Path()
+                blade.move(to: tip); blade.addLine(to: pt(-23.2, -33.2)); blade.addLine(to: pt(-18.6, -34.8)); blade.closeSubpath()
+                ctx.fill(blade, with: .color(.white))
+                for dx in [-3.0, 0.0, 3.0] {
+                    var t = Path(); t.move(to: neck); t.addQuadCurve(to: pt(-21 + dx - 2, -24), control: pt(-21 + dx * 0.5, -29))
+                    ctx.stroke(t, with: .color(crimson), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+                }
                 return
             }
 
-            // 工作中：弓步刺枪 + 枪花耍红缨枪
-            let a = phase * 2.0 * .pi
-            let lunge = sin(a) * 3.0            // 前后冲刺偏移
-            let sway  = cos(a) * 1.4
-            let spearAngle = -0.22 + 0.58 * sin(a) // 枪身大幅挑刺舞动角度
-            let thrust = 4.2 * max(0, sin(a))      // 突刺伸展量
+            // 六合大枪三段招式：0..0.38 拦拿画圆 -> 0.38..0.72 中平大枪笔直长扎（刺出浮窗外框！） -> 0.72..1.0 抖杆回抽
+            let lunge: Double
+            let spearAngle: Double
+            let thrustLen: Double
+            let whipFlex: Double
+            let isThrusting: Bool
 
-            let hip = pt(14 + lunge * 0.4, 25 + abs(sway) * 0.3)
-            let shoulder = pt(15.5 + lunge * 0.65, 15.5 + sway * 0.35)
-            let head = pt(16.5 + lunge * 0.75, 10.5 + sway * 0.3)
+            if phase < 0.38 {
+                // 拦、拿螺旋画圆蓄势（枪尖向左上方画螺旋）
+                let u = phase / 0.38
+                let a = u * 2.0 * .pi
+                lunge = -2.5 * sin(u * .pi)
+                spearAngle = .pi + 0.18 + 0.34 * sin(a) // 朝左上方小幅画圆拦拿
+                thrustLen = 4.0 + 4.0 * cos(a)
+                whipFlex = sin(a) * 2.5
+                isThrusting = false
+            } else if phase < 0.72 {
+                // 中平大枪 · 猛然弓步笔直长扎！（枪尖向左上方猛刺破浮窗边界）
+                let u = (phase - 0.38) / 0.34
+                let easeOut = 1.0 - pow(1.0 - min(1.0, u * 1.45), 3.0)
+                let hold = u > 0.72 ? (1.0 - (u - 0.72) / 0.28 * 0.25) : 1.0
+                lunge = -6.5 * easeOut * hold
+                spearAngle = .pi + 0.14 - 0.04 * sin(u * .pi)
+                thrustLen = 8.0 + 26.0 * easeOut * hold // 剧烈向前扎出！
+                whipFlex = sin(u * 6.0 * .pi) * (1.0 - u) * 2.8 // 白蜡杆颤劲
+                isThrusting = true
+            } else {
+                // 抖腕回抽归位
+                let u = (phase - 0.72) / 0.28
+                let ease = u * u * (3.0 - 2.0 * u)
+                lunge = -4.8 * (1.0 - ease)
+                spearAngle = .pi + 0.14 + 0.06 * sin(u * .pi)
+                thrustLen = 27.5 * (1.0 - ease) + 6.0 * ease
+                whipFlex = sin(u * 4.0 * .pi) * 2.2
+                isThrusting = false
+            }
 
-            // 飘动蓝色武者发带
+            let hip = pt(lunge * 0.55, 3.0 + abs(lunge) * 0.22)
+            let shoulder = pt(lunge * 0.85 - 1.5, -6.5 + abs(lunge) * 0.2)
+            let head = pt(lunge * 0.95 - 2.2, -12.0 + abs(lunge) * 0.18)
+
+            // 飘扬蓝色武者长发带（向右侧脑后飘飞）
+            let wave = sin(phase * 4.0 * .pi)
             var ribbon = Path()
-            ribbon.move(to: pt(13.2 + lunge * 0.7, 10 + sway * 0.3))
+            ribbon.move(to: pt(lunge * 0.9 + 1.0, -12.5))
             ribbon.addQuadCurve(
-                to: pt(5.5 + lunge * 0.3, 12.5 + sin(a * 2.0) * 2.2),
-                control: pt(9.5, 7.5 - cos(a * 2.0) * 1.8)
+                to: pt(lunge * 0.5 + 14.0, -9.5 + wave * 3.0),
+                control: pt(lunge * 0.7 + 8.0, -15.5 - wave * 2.0)
             )
-            ctx.stroke(ribbon, with: .color(accent), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
+            ctx.stroke(ribbon, with: .color(accent), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
 
-            // 人物头 + 躯干 + 弓步双腿
-            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.2 * s, y: head.y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
+            // 头部 + 六合大枪低沉弓步（前弓后绷，肩胯相合）
+            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
             var body = Path()
             body.move(to: shoulder); body.addLine(to: hip)
-            // 后腿蹬地
-            body.move(to: hip); body.addLine(to: pt(10, 30.5)); body.addLine(to: pt(6.5, 35.5))
-            // 前腿弓步
-            body.move(to: hip); body.addLine(to: pt(19.5 + lunge * 0.5, 29.5)); body.addLine(to: pt(21.5 + lunge * 0.3, 35.5))
+            // 前弓腿（朝左扎枪方向蹬弓）
+            body.move(to: hip); body.addLine(to: pt(lunge * 0.8 - 6.5, 8.5)); body.addLine(to: pt(lunge * 0.7 - 9.0, 14.5))
+            // 后绷腿（稳扎马步发力）
+            body.move(to: hip); body.addLine(to: pt(5.5, 9.0)); body.addLine(to: pt(10.5, 14.5))
             ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-            // 枪身几何：以双手握点为中心旋转并突刺
-            let pivotX = 18.0 + lunge * 0.8 + thrust * 0.65
-            let pivotY = 18.0 + sway * 0.4
+            // 丈二六合大枪超长几何（全长 ~88pt，远超浮窗卡片边界！）
             let dx = cos(spearAngle), dy = sin(spearAngle)
-            let buttPt = pt(pivotX - dx * 12.5, pivotY - dy * 12.5)
-            let handBack = pt(pivotX - dx * 3.5, pivotY - dy * 3.5)
-            let handFront = pt(pivotX + dx * 4.2, pivotY + dy * 4.2)
-            let neckPt = pt(pivotX + dx * 14.5, pivotY + dy * 14.5)
-            let tipPt = pt(pivotX + dx * 19.5, pivotY + dy * 19.5)
+            let nx = -dy, ny = dx
+            let handBackX = lunge * 0.5 + 3.0
+            let handBackY = -3.0 + abs(lunge) * 0.15
+            let baseX = handBackX + dx * thrustLen * 0.45
+            let baseY = handBackY + dy * thrustLen * 0.45
 
-            // 双手握枪
+            let buttX = baseX - dx * 22.0
+            let buttY = baseY - dy * 22.0
+            let handFrontX = baseX + dx * 12.0
+            let handFrontY = baseY + dy * 12.0
+            let neckX = baseX + dx * (54.0 + thrustLen * 0.42)
+            let neckY = baseY + dy * (54.0 + thrustLen * 0.42) + whipFlex * 0.5
+            let tipX  = neckX + dx * 11.5
+            let tipY  = neckY + dy * 11.5
+
+            // 双手紧握大枪（后手把底、前手托中）
             var arms = Path()
-            arms.move(to: shoulder); arms.addLine(to: handBack)
-            arms.move(to: shoulder); arms.addLine(to: handFront)
+            arms.move(to: shoulder); arms.addLine(to: pt(handBackX, handBackY))
+            arms.move(to: shoulder); arms.addLine(to: pt(handFrontX, handFrontY))
             ctx.stroke(arms, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-            // 枪花弧光（出枪瞬间闪耀蓝红残影）
-            let slashAlpha = 0.25 + 0.55 * abs(cos(a))
-            var flourish = Path()
-            flourish.addArc(
-                center: pt(pivotX + 4, pivotY),
-                radius: 15.5 * s,
-                startAngle: .radians(spearAngle - 0.65),
-                endAngle: .radians(spearAngle + 0.15),
-                clockwise: false
-            )
-            ctx.stroke(flourish, with: .color(accent.opacity(slashAlpha)), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+            // 扎枪螺旋破风枪芒 / 拦拿枪花弧光
+            if isThrusting {
+                for offset in [-3.2, 0.0, 3.2] {
+                    var streak = Path()
+                    streak.move(to: pt(neckX - dx * 22.0 + nx * offset, neckY - dy * 22.0 + ny * offset))
+                    streak.addLine(to: pt(tipX + dx * 6.0 + nx * offset * 0.4, tipY + dy * 6.0 + ny * offset * 0.4))
+                    ctx.stroke(streak, with: .color(accent.opacity(offset == 0 ? 0.72 : 0.40)), style: StrokeStyle(lineWidth: (offset == 0 ? 2.2 : 1.3) * s, lineCap: .round))
+                }
+            } else {
+                var swirl = Path()
+                swirl.addArc(
+                    center: pt(neckX - dx * 6, neckY - dy * 6),
+                    radius: 10.5 * s,
+                    startAngle: .radians(phase * 6.0 * .pi),
+                    endAngle: .radians(phase * 6.0 * .pi + 2.4),
+                    clockwise: false
+                )
+                ctx.stroke(swirl, with: .color(accent.opacity(0.60)), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
+            }
 
-            // 枪杆
+            // 带弹性微弯的白蜡大枪杆
             var shaft = Path()
-            shaft.move(to: buttPt); shaft.addLine(to: neckPt)
-            ctx.stroke(shaft, with: .color(Color(red: 0.92, green: 0.78, blue: 0.54)), style: StrokeStyle(lineWidth: 1.9 * s, lineCap: .round))
+            shaft.move(to: pt(buttX, buttY))
+            shaft.addQuadCurve(
+                to: pt(neckX, neckY),
+                control: pt((buttX + neckX) * 0.5 + nx * whipFlex, (buttY + neckY) * 0.5 + ny * whipFlex)
+            )
+            ctx.stroke(shaft, with: .color(wood), style: StrokeStyle(lineWidth: 2.1 * s, lineCap: .round))
 
-            // 银色锋利枪头
-            let nx = -dy, ny = dx
+            // 亮银大枪头
             var blade = Path()
-            blade.move(to: tipPt)
-            blade.addLine(to: pt(pivotX + dx * 14.0 + nx * 2.1, pivotY + dy * 14.0 + ny * 2.1))
-            blade.addLine(to: pt(pivotX + dx * 14.0 - nx * 2.1, pivotY + dy * 14.0 - ny * 2.1))
+            blade.move(to: pt(tipX, tipY))
+            blade.addLine(to: pt(neckX + nx * 2.8, neckY + ny * 2.8))
+            blade.addLine(to: pt(neckX - nx * 2.8, neckY - ny * 2.8))
             blade.closeSubpath()
-            ctx.fill(blade, with: .color(Color.white))
+            ctx.fill(blade, with: .color(.white))
 
-            // 飞舞红缨（3 缕随惯性反向飘扬的鲜红缨穗！）
-            let whip = sin(a * 2.0 - 0.8) * 2.8
-            for spread in [-1.8, 0.0, 1.8] {
+            // 烈焰五缕长红缨（随大枪扎刺向后猎猎飘飞！）
+            let tasselWhip = sin(phase * 8.0 * .pi) * 2.4
+            for spread in [-3.4, -1.7, 0.0, 1.7, 3.4] {
                 var strand = Path()
-                strand.move(to: neckPt)
-                let endX = pivotX + dx * 9.8 + nx * (spread + whip * 0.45)
-                let endY = pivotY + dy * 9.8 + ny * (spread + whip * 0.45) + 2.4
-                let ctrlX = pivotX + dx * 12.2 + nx * (spread * 0.6 - whip * 0.3)
-                let ctrlY = pivotY + dy * 12.2 + ny * (spread * 0.6 - whip * 0.3) + 1.2
-                strand.addQuadCurve(to: pt(endX, endY), control: pt(ctrlX, ctrlY))
+                strand.move(to: pt(neckX, neckY))
+                let len = isThrusting ? 14.0 : 10.5
+                let ex = neckX - dx * len + nx * (spread + tasselWhip * 0.4)
+                let ey = neckY - dy * len + ny * (spread + tasselWhip * 0.4) + 2.8
+                let cx2 = neckX - dx * (len * 0.48) + nx * (spread * 0.5 - tasselWhip * 0.3)
+                let cy2 = neckY - dy * (len * 0.48) + ny * (spread * 0.5 - tasselWhip * 0.3) + 1.2
+                strand.addQuadCurve(to: pt(ex, ey), control: pt(cx2, cy2))
                 ctx.stroke(strand, with: .color(crimson), style: StrokeStyle(lineWidth: 1.65 * s, lineCap: .round))
             }
         }
@@ -936,126 +1001,174 @@ struct SpearFighterView: View {
 
 struct SwordFighterView: View {
     let active: Bool
-    let size: CGFloat
+    let layoutSize: CGFloat
+    let scale: CGFloat
     let forcePhase: Double?
 
     var body: some View {
         let shouldAnimate = active && (forcePhase == nil)
-        if active || forcePhase != nil {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
-                let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.35) / 1.35)
-                swordCanvas(phase: phase, fighting: true)
+        let canvasW = 220 * scale
+        let canvasH = 128 * scale
+        ZStack {
+            if active || forcePhase != nil {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0)
+                    taijiSwordCanvas(phase: phase, fighting: true)
+                }
+                .frame(width: canvasW, height: canvasH)
+                .allowsHitTesting(false)
+            } else {
+                taijiSwordCanvas(phase: 0, fighting: false)
+                    .frame(width: canvasW, height: canvasH)
+                    .allowsHitTesting(false)
             }
-            .frame(width: size, height: size)
-        } else {
-            swordCanvas(phase: 0, fighting: false)
-                .frame(width: size, height: size)
         }
+        .frame(width: layoutSize, height: layoutSize)
     }
 
-    private func swordCanvas(phase: Double, fighting: Bool) -> some View {
+    private func taijiSwordCanvas(phase: Double, fighting: Bool) -> some View {
         Canvas { ctx, sz in
-            let s = min(sz.width, sz.height) / 40.0
-            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-            let bodyColor = fighting ? Color.white : Color.white.opacity(0.65)
-            let jade = Color(red: 0.22, green: 0.92, blue: 0.72)
-            let gold = Color(red: 0.98, green: 0.80, blue: 0.32)
-            let lw = max(1.6, 1.9 * s)
+            let s = scale
+            // 人物基准偏左一点，留出大面积右侧与上方空间让太极长剑与飘逸剑穗优雅探出浮窗外框！
+            let cx = sz.width * 0.44
+            let cy = sz.height * 0.58
+            func pt(_ x: Double, _ y: Double) -> CGPoint {
+                CGPoint(x: cx + x * s, y: cy + y * s)
+            }
+
+            let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
+            let jade = Color(red: 0.22, green: 0.94, blue: 0.74)
+            let gold = Color(red: 1.00, green: 0.82, blue: 0.34)
+            let lw = max(1.6, 2.0 * s)
 
             if !fighting {
-                // 待命：负剑静立
-                let head = pt(23, 10)
-                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+                // 待命：太极起势 · 左手反抱长剑静立（剑尖优雅高出卡片顶边）
+                let head = pt(0, -13)
+                ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.4 * s, y: head.y - 3.4 * s, width: 6.8 * s, height: 6.8 * s)), with: .color(bodyColor), lineWidth: lw)
                 var stick = Path()
-                stick.move(to: pt(23, 13.5)); stick.addLine(to: pt(23, 25))
-                stick.move(to: pt(23, 25)); stick.addLine(to: pt(19, 35))
-                stick.move(to: pt(23, 25)); stick.addLine(to: pt(27, 35))
-                stick.move(to: pt(23, 16)); stick.addLine(to: pt(17, 22))
-                stick.move(to: pt(23, 16)); stick.addLine(to: pt(28, 22))
+                stick.move(to: pt(0, -9.5)); stick.addLine(to: pt(0, 3))
+                stick.move(to: pt(0, 3)); stick.addLine(to: pt(-4, 14))
+                stick.move(to: pt(0, 3)); stick.addLine(to: pt(4, 14))
+                stick.move(to: pt(0, -6)); stick.addLine(to: pt(7, -1))
+                stick.move(to: pt(0, -6)); stick.addLine(to: pt(-6, 1))
                 ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-                // 垂地长剑
-                var blade = Path()
-                blade.move(to: pt(17, 22)); blade.addLine(to: pt(12, 34.5))
-                ctx.stroke(blade, with: .color(Color(white: 0.85)), style: StrokeStyle(lineWidth: 1.8 * s, lineCap: .round))
-                var guardP = Path()
-                guardP.move(to: pt(14.5, 20.8)); guardP.addLine(to: pt(19.2, 23.2))
-                ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+                // 抱持长剑直指右上
+                var blade = Path(); blade.move(to: pt(7, -1)); blade.addLine(to: pt(20, -37))
+                ctx.stroke(blade, with: .color(.white.opacity(0.88)), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+                var guardP = Path(); guardP.move(to: pt(4.2, -2.0)); guardP.addLine(to: pt(9.8, 0.2))
+                ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.2 * s, lineCap: .round))
+                var tassel = Path(); tassel.move(to: pt(6, 2)); tassel.addQuadCurve(to: pt(12, 13), control: pt(5, 8))
+                ctx.stroke(tassel, with: .color(gold.opacity(0.85)), style: StrokeStyle(lineWidth: 1.4 * s, lineCap: .round))
                 return
             }
 
-            // 工作中：剑客凌厉舞剑 + 翡翠剑气弧光！
+            // 太极剑：圆活连绵 ∞ 字云剑 + 仙人指路（剑尖向右上方优雅探出浮窗外框！）
             let a = phase * 2.0 * .pi
-            let dash = -sin(a) * 2.4
-            let bounce = abs(sin(a)) * 1.4
-            // 剑身大范围挥斩：从右上举剑劈斩至左下再挑回
-            let swordAngle = -2.25 + 1.85 * sin(a)
+            let shiftX = sin(a) * 4.5          // 虚实重心柔滑左右移步
+            let sinkY  = 1.2 + 1.4 * cos(a * 2.0) // 沉肩坠肘、绵软起伏
 
-            let hip = pt(23 + dash * 0.4, 25 - bounce * 0.4)
-            let shoulder = pt(21.5 + dash * 0.65, 15.5 - bounce * 0.5)
-            let head = pt(21.0 + dash * 0.75, 10.5 - bounce * 0.5)
+            // 太极剑身角度：在右上(-0.95 rad)与右平(0.35 rad)之间做 ∞ 字云剑弧线运转
+            let swordAngle = -0.35 - 0.72 * sin(a) + 0.18 * cos(a * 2.0)
 
-            // 翡翠色剑客飘带
+            let hip = pt(shiftX * 0.55, 3.0 + sinkY)
+            let shoulder = pt(shiftX * 0.75 + 1.2, -6.5 + sinkY * 0.8)
+            let head = pt(shiftX * 0.85 + 1.5, -12.0 + sinkY * 0.7)
+
+            // 飘逸翡翠长发带（向左后方如流水轻扬）
             var ribbon = Path()
-            ribbon.move(to: pt(24.2 + dash * 0.7, 10 - bounce * 0.5))
+            ribbon.move(to: pt(shiftX * 0.85 - 1.5, -12.5 + sinkY * 0.7))
             ribbon.addQuadCurve(
-                to: pt(33.5 + dash * 0.3, 11.5 + cos(a * 2.0) * 2.4),
-                control: pt(29, 7.5 + sin(a * 2.0) * 1.8)
+                to: pt(shiftX * 0.4 - 14.5, -9.5 + sin(a * 2.0) * 3.0),
+                control: pt(shiftX * 0.6 - 8.0, -16.0 - cos(a * 2.0) * 2.2)
             )
             ctx.stroke(ribbon, with: .color(jade), style: StrokeStyle(lineWidth: 1.5 * s, lineCap: .round))
 
-            // 头部与灵动剑步
-            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.2 * s, y: head.y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
+            // 头部与太极虚步/仆步
+            ctx.stroke(Path(ellipseIn: CGRect(x: head.x - 3.3 * s, y: head.y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
             var body = Path()
             body.move(to: shoulder); body.addLine(to: hip)
-            // 前弓腿 + 后跃腿
-            body.move(to: hip); body.addLine(to: pt(17.5 + dash * 0.4, 29.5)); body.addLine(to: pt(15.5 + dash * 0.2, 35.5))
-            body.move(to: hip); body.addLine(to: pt(27.5, 30)); body.addLine(to: pt(31.5, 35.5))
-            // 左手剑指后展保持平衡
-            body.move(to: shoulder); body.addLine(to: pt(29.5, 17.5 + sin(a) * 2.2)); body.addLine(to: pt(34, 15 + sin(a) * 2.5))
+            // 后支撑腿微屈沉稳
+            body.move(to: hip); body.addLine(to: pt(-5.5 + shiftX * 0.3, 8.8)); body.addLine(to: pt(-9.5, 14.5))
+            // 前虚步轻灵点地
+            body.move(to: hip); body.addLine(to: pt(6.5 + shiftX * 0.6, 8.2)); body.addLine(to: pt(10.5 + shiftX * 0.4, 14.5))
+            // 左手太极剑指：随剑势优雅托举/后展呼应
+            let fingerX = -9.5 - cos(a) * 4.5 + shiftX * 0.4
+            let fingerY = -8.5 + sin(a) * 5.0
+            body.move(to: shoulder); body.addLine(to: pt((shiftX * 0.75 + fingerX) * 0.5, -4.0 + sinkY)); body.addLine(to: pt(fingerX, fingerY))
             ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
 
-            // 持剑右手随剑势挥舞
-            let handX = 16.0 + dash * 0.8 + cos(swordAngle) * 3.8
-            let handY = 17.0 - bounce * 0.4 + sin(swordAngle) * 3.2
+            // 持剑右手随腰画圆（太极云剑轨迹）
+            let handX = 8.5 + shiftX * 0.9 + cos(a) * 5.2
+            let handY = -5.5 + sinkY + sin(a * 2.0) * 3.8
             var swordArm = Path()
-            swordArm.move(to: shoulder); swordArm.addLine(to: pt(handX, handY))
+            swordArm.move(to: shoulder)
+            swordArm.addQuadCurve(
+                to: pt(handX, handY),
+                control: pt((shiftX * 0.75 + handX) * 0.5 + 1.0, -2.5 + sinkY)
+            )
             ctx.stroke(swordArm, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round))
 
+            // 超长修长太极剑（剑身长达 76pt，剑尖与太极剑气潇洒挑出浮窗右侧外框！）
             let dx = cos(swordAngle), dy = sin(swordAngle)
             let nx = -dy, ny = dx
-            let pommel = pt(handX - dx * 2.6, handY - dy * 2.6)
-            let tip = pt(handX + dx * 15.5, handY + dy * 15.5)
+            let pommelX = handX - dx * 6.5
+            let pommelY = handY - dy * 6.5
+            let bladeLen = 76.0
+            let tipX = handX + dx * bladeLen
+            let tipY = handY + dy * bladeLen
 
-            // 翡翠剑气月牙弧光
-            let slashStrength = 0.35 + 0.55 * abs(cos(a))
-            let trailDelta = cos(a) >= 0 ? -0.95 : 0.95
-            var arc = Path()
-            arc.addArc(
-                center: pt(handX, handY),
-                radius: 14.2 * s,
-                startAngle: .radians(min(swordAngle, swordAngle + trailDelta)),
-                endAngle: .radians(max(swordAngle, swordAngle + trailDelta)),
-                clockwise: false
+            // 太极双鱼 S 形柔和发光剑气轨迹（随剑尖流动）
+            var taijiTrail = Path()
+            for step in 0...14 {
+                let back = Double(step) * 0.032
+                let pa = (phase - back) * 2.0 * .pi
+                let pxShift = sin(pa) * 4.5
+                let pySink = 1.2 + 1.4 * cos(pa * 2.0)
+                let pAng = -0.35 - 0.72 * sin(pa) + 0.18 * cos(pa * 2.0)
+                let pHx = 8.5 + pxShift * 0.9 + cos(pa) * 5.2
+                let pHy = -5.5 + pySink + sin(pa * 2.0) * 3.8
+                let pTx = pHx + cos(pAng) * bladeLen
+                let pTy = pHy + sin(pAng) * bladeLen
+                if step == 0 { taijiTrail.move(to: pt(pTx, pTy)) }
+                else { taijiTrail.addLine(to: pt(pTx, pTy)) }
+            }
+            ctx.stroke(
+                taijiTrail,
+                with: .linearGradient(
+                    Gradient(colors: [jade.opacity(0.92), gold.opacity(0.55), jade.opacity(0.0)]),
+                    startPoint: pt(tipX, tipY),
+                    endPoint: pt(handX, handY)
+                ),
+                style: StrokeStyle(lineWidth: 2.8 * s, lineCap: .round, lineJoin: .round)
             )
-            ctx.stroke(arc, with: .color(jade.opacity(slashStrength)), style: StrokeStyle(lineWidth: 2.6 * s, lineCap: .round))
 
-            // 剑柄 + 亮银剑刃 + 金色剑格
-            var hilt = Path()
-            hilt.move(to: pommel); hilt.addLine(to: pt(handX + dx * 1.2, handY + dy * 1.2))
+            // 飘逸金色太极长剑穗（系于剑首，在空中画出灵动 S 形长曲线！）
+            let tasselWave = sin(a * 2.0 - 0.9)
+            var tassel = Path()
+            tassel.move(to: pt(pommelX, pommelY))
+            tassel.addCurve(
+                to: pt(pommelX - dx * 12.0 - 5.0, pommelY + 17.5 + tasselWave * 3.0),
+                control1: pt(pommelX - dx * 6.0 + tasselWave * 5.0, pommelY + 6.5),
+                control2: pt(pommelX - dx * 10.0 - tasselWave * 6.0, pommelY + 12.5)
+            )
+            ctx.stroke(tassel, with: .color(gold.opacity(0.92)), style: StrokeStyle(lineWidth: 1.65 * s, lineCap: .round))
+
+            // 剑柄 + 亮银修长太极剑刃 + 金色云纹剑格
+            var hilt = Path(); hilt.move(to: pt(pommelX, pommelY)); hilt.addLine(to: pt(handX + dx * 2.0, handY + dy * 2.0))
             ctx.stroke(hilt, with: .color(Color(white: 0.45)), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
 
             var blade = Path()
-            blade.move(to: pt(handX + dx * 1.2 + nx * 1.1, handY + dy * 1.2 + ny * 1.1))
-            blade.addLine(to: tip)
-            blade.addLine(to: pt(handX + dx * 1.2 - nx * 1.1, handY + dy * 1.2 - ny * 1.1))
+            blade.move(to: pt(handX + dx * 2.0 + nx * 1.35, handY + dy * 2.0 + ny * 1.35))
+            blade.addLine(to: pt(tipX, tipY))
+            blade.addLine(to: pt(handX + dx * 2.0 - nx * 1.35, handY + dy * 2.0 - ny * 1.35))
             blade.closeSubpath()
-            ctx.fill(blade, with: .color(Color.white))
+            ctx.fill(blade, with: .color(.white))
 
             var guardP = Path()
-            guardP.move(to: pt(handX + dx * 1.5 + nx * 3.0, handY + dy * 1.5 + ny * 3.0))
-            guardP.addLine(to: pt(handX + dx * 1.5 - nx * 3.0, handY + dy * 1.5 - ny * 3.0))
-            ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.0 * s, lineCap: .round))
+            guardP.move(to: pt(handX + dx * 2.2 + nx * 3.6, handY + dy * 2.2 + ny * 3.6))
+            guardP.addLine(to: pt(handX + dx * 2.2 - nx * 3.6, handY + dy * 2.2 - ny * 3.6))
+            ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.2 * s, lineCap: .round))
         }
     }
 }
@@ -1311,9 +1424,9 @@ struct LiveCollabCardView: View {
     private func aiFighterCard(title: String, subtitle: String, active: Bool, accent: Color, isSpear: Bool) -> some View {
         VStack(spacing: 4) {
             if isSpear {
-                SpearFighterView(active: active, size: 46, forcePhase: previewPhase)
+                SpearFighterView(active: active, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
             } else {
-                SwordFighterView(active: active, size: 46, forcePhase: previewPhase)
+                SwordFighterView(active: active, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
             }
             HStack(spacing: 4) {
                 Circle()
@@ -1340,6 +1453,7 @@ struct LiveCollabCardView: View {
                         .stroke(active ? accent.opacity(0.50) : Color.white.opacity(0.10), lineWidth: 1)
                 )
         )
+        .zIndex(10)
     }
 
     private func collabStepRow(num: String, color: Color, title: String, detail: String) -> some View {
@@ -1471,7 +1585,7 @@ struct QuotaDashboardView: View {
             HStack(spacing: 7) {
                 if vm.activity.mode == .collaborating {
                     HStack(spacing: 4) {
-                        SpearFighterView(active: true, size: 30, forcePhase: previewPhase)
+                        SpearFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: previewPhase != nil)) { tl in
                             let p = previewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0)
                             let goRight = p < 0.5
@@ -1485,17 +1599,17 @@ struct QuotaDashboardView: View {
                                 .offset(x: xOff, y: goRight ? -1 : 1)
                                 .frame(width: 24)
                         }
-                        SwordFighterView(active: true, size: 30, forcePhase: previewPhase)
+                        SwordFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     }
                     .fixedSize()
                 } else if vm.activity.mode == .antigravityBusy {
-                    SpearFighterView(active: true, size: 30, forcePhase: previewPhase)
+                    SpearFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     Text(vm.activity.compactBadgeText)
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
                         .fixedSize()
                 } else if vm.activity.mode == .codexBusy {
-                    SwordFighterView(active: true, size: 30, forcePhase: previewPhase)
+                    SwordFighterView(active: true, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     Text("Codex")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
@@ -1561,6 +1675,8 @@ struct QuotaDashboardView: View {
         .padding(.vertical, 12)
         .fixedSize(horizontal: true, vertical: true)
         .background(glassSurface(cornerRadius: 34))
+        .padding(.horizontal, 36)
+        .padding(.vertical, 18)
     }
 
     private var expandedDashboard: some View {
@@ -1738,6 +1854,9 @@ struct QuotaDashboardView: View {
         .padding(16)
         .frame(width: 416)
         .background(glassSurface(cornerRadius: 18))
+        .padding(.horizontal, 44)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder
