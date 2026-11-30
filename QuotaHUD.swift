@@ -44,10 +44,10 @@ struct QuotaSnapshot {
 }
 
 enum CollabMode: Equatable {
-    case collaborating   // Antigravity calling Codex via MCP
-    case antigravityBusy // Antigravity working solo
-    case codexBusy       // Codex working standalone
-    case idle            // Both ready
+    case collaborating
+    case antigravityBusy
+    case codexBusy
+    case idle
 }
 
 struct LiveActivitySnapshot {
@@ -87,9 +87,9 @@ struct LiveActivitySnapshot {
             return "AGY⇄Codex"
         case .antigravityBusy:
             if let m = agyModelShort, !m.isEmpty { return m }
-            return "AGY 干活中"
+            return "AGY 工作中"
         case .codexBusy:
-            return "Codex 干活中"
+            return "Codex 工作中"
         case .idle:
             return "待命"
         }
@@ -98,13 +98,13 @@ struct LiveActivitySnapshot {
     var badgeColor: Color {
         switch mode {
         case .collaborating:
-            return Color(red: 0.66, green: 0.45, blue: 0.98) // 协同紫
+            return Color(red: 0.68, green: 0.48, blue: 1.0)
         case .antigravityBusy:
-            return Color(red: 0.25, green: 0.68, blue: 1.0)  // 科技蓝
+            return Color(red: 0.28, green: 0.72, blue: 1.0)
         case .codexBusy:
-            return Color(red: 0.20, green: 0.86, blue: 0.68) // 翡翠青
+            return Color(red: 0.20, green: 0.88, blue: 0.68)
         case .idle:
-            return Color(red: 0.22, green: 0.84, blue: 0.56) // 翠绿
+            return Color(red: 0.24, green: 0.86, blue: 0.58)
         }
     }
 }
@@ -231,7 +231,6 @@ enum AntigravityLocalClient {
     static func fetchLiveActivity(aliasMap: [String: String]) async -> LiveActivitySnapshot {
         let home = FileManager.default.homeDirectoryForCurrentUser
 
-        // 1. Check Codex MCP configuration & real-time bridge state
         let mcpConfigPath = home.appendingPathComponent(".gemini/config/mcp_config.json")
         var mcpConfigured = false
         if let d = try? Data(contentsOf: mcpConfigPath),
@@ -269,10 +268,9 @@ enum AntigravityLocalClient {
         let codexStandaloneRunning = !codexViaMCP && isStandaloneCodexRunning()
         let codexRunning = codexViaMCP || codexStandaloneRunning
         if codexStandaloneRunning && codexActionLabel == nil {
-            codexActionLabel = "终端独立编码中"
+            codexActionLabel = "终端编码中"
         }
 
-        // 2. Check Antigravity real-time running trajectories & active model
         var agyRunning = false
         var agyModelShort: String? = nil
         var agyActionLabel: String? = nil
@@ -297,7 +295,7 @@ enum AntigravityLocalClient {
             if let active = runningMatch {
                 agyRunning = true
                 agyTaskTitle = active.title
-                agyActionLabel = "思考与推理中"
+                agyActionLabel = "思考规划"
                 if active.stepCount > 0,
                    let stepRes = try? await callRPC(
                     hub: hub,
@@ -370,20 +368,19 @@ enum AntigravityLocalClient {
 
     private static func friendlyStepAction(_ stepType: String) -> String {
         switch stepType {
-        case "CORTEX_STEP_TYPE_RUN_COMMAND": return "执行终端命令"
-        case "CORTEX_STEP_TYPE_CODE_ACTION": return "编写/修改代码"
-        case "CORTEX_STEP_TYPE_VIEW_FILE": return "阅读代码文件"
-        case "CORTEX_STEP_TYPE_PLANNER_RESPONSE": return "分析与规划中"
-        case "CORTEX_STEP_TYPE_SEARCH_WEB": return "检索网络资料"
-        case "CORTEX_STEP_TYPE_MCP_TOOL": return "调用 MCP 工具"
-        default: return "执行任务中"
+        case "CORTEX_STEP_TYPE_RUN_COMMAND": return "执行命令"
+        case "CORTEX_STEP_TYPE_CODE_ACTION": return "编写代码"
+        case "CORTEX_STEP_TYPE_VIEW_FILE": return "阅读文件"
+        case "CORTEX_STEP_TYPE_PLANNER_RESPONSE": return "分析规划"
+        case "CORTEX_STEP_TYPE_SEARCH_WEB": return "检索资料"
+        case "CORTEX_STEP_TYPE_MCP_TOOL": return "调用 MCP"
+        default: return "执行任务"
         }
     }
 
     private static func shortenModelName(_ raw: String) -> String {
         let clean = stripEffortSuffix(raw)
-        if clean.hasPrefix("Gemini 4 ") { return String(clean.dropFirst("Gemini ".count)) } // e.g. "4 Neon"
-        if clean.hasPrefix("Claude ") { return clean.replacingOccurrences(of: "Claude ", with: "Claude ") }
+        if clean.hasPrefix("Gemini 4 ") { return String(clean.dropFirst("Gemini ".count)) }
         if clean.hasPrefix("MODEL_PLACEHOLDER_") { return "AGY" }
         return clean
     }
@@ -458,7 +455,7 @@ enum AntigravityLocalClient {
             let disp = (g["displayName"] as? String) ?? "Pool"
             let lower = disp.lowercased()
             let key = lower.contains("gemini") ? "shared_gemini_main" : (lower.contains("claude") || lower.contains("gpt") ? "shared_3p_pool" : disp)
-            let shortTitle = key == "shared_gemini_main" ? "Gemini 模型池" : (key == "shared_3p_pool" ? "Claude / GPT" : disp)
+            let shortTitle = key == "shared_gemini_main" ? "Gemini 池" : (key == "shared_3p_pool" ? "Claude / GPT" : disp)
 
             let rawBuckets = (g["buckets"] as? [[String: Any]]) ?? []
             var buckets: [BucketItem] = []
@@ -471,7 +468,7 @@ enum AntigravityLocalClient {
                 buckets.append(BucketItem(
                     id: bid,
                     windowKey: win,
-                    label: win == "5h" ? "5小时" : (win == "weekly" ? "7天周额" : disp),
+                    label: win == "5h" ? "5小时限额" : (win == "weekly" ? "7天周额" : disp),
                     fraction: frac,
                     percent: p,
                     percentText: p.map { "\($0)%" } ?? "--",
@@ -551,7 +548,7 @@ enum AntigravityLocalClient {
                 return orchestratorFrac ?? poolMin
             }()
             models.append(ModelQuotaItem(
-                id: "Orchestrator", name: "Orchestrator 编排系列", vendor: "Google",
+                id: "Orchestrator", name: "Orchestrator 编排", vendor: "Google",
                 modelFraction: orchestratorFrac, modelPercent: pctInt(orchestratorFrac),
                 effectiveFraction: effFrac, effectivePercent: pctInt(effFrac)
             ))
@@ -686,47 +683,70 @@ final class QuotaViewModel: ObservableObject {
     }
 }
 
-// MARK: - Color Helpers
+// MARK: - Native macOS Frosted Glass Surface (NSVisualEffectView)
+
+struct NativeGlassBackdrop: NSViewRepresentable {
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.wantsLayer = true
+        v.layer?.cornerRadius = cornerRadius
+        v.layer?.masksToBounds = true
+        return v
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.layer?.cornerRadius = cornerRadius
+    }
+}
+
+// MARK: - Color Helpers (High-Contrast Dark Mode Palette)
 
 func quotaColor(_ frac: Double?) -> Color {
-    guard let f = frac else { return Color.gray }
-    if f >= 0.60 { return Color(red: 0.20, green: 0.84, blue: 0.56) }
-    if f >= 0.25 { return Color(red: 0.98, green: 0.72, blue: 0.22) }
-    return Color(red: 0.97, green: 0.36, blue: 0.38)
+    guard let f = frac else { return Color(white: 0.65) }
+    if f >= 0.60 { return Color(red: 0.22, green: 0.88, blue: 0.58) } // Crisp Emerald
+    if f >= 0.25 { return Color(red: 1.00, green: 0.76, blue: 0.24) } // Crisp Amber
+    return Color(red: 1.00, green: 0.40, blue: 0.42)                // Crisp Coral
 }
 
 func vendorBadgeColor(_ vendor: String) -> Color {
     switch vendor {
-    case "Google": return Color(red: 0.33, green: 0.64, blue: 0.98)
-    case "Anthropic": return Color(red: 0.92, green: 0.56, blue: 0.34)
-    case "OpenAI": return Color(red: 0.28, green: 0.80, blue: 0.66)
-    default: return Color.secondary
+    case "Google": return Color(red: 0.38, green: 0.70, blue: 1.00)
+    case "Anthropic": return Color(red: 0.96, green: 0.60, blue: 0.36)
+    case "OpenAI": return Color(red: 0.28, green: 0.86, blue: 0.70)
+    default: return Color(white: 0.70)
     }
 }
 
-// MARK: - UI Components
+// MARK: - Crisp UI Components (Whole-Point Typography, Zero Sub-11pt Mud)
 
 struct RingGauge: View {
     let fraction: Double?
     let size: CGFloat
     let lineWidth: CGFloat
     let centerText: String
+    var fontSize: CGFloat = 13
 
     var body: some View {
         let f = max(0.0, min(1.0, fraction ?? 0.0))
         let col = quotaColor(fraction)
         ZStack {
-            Circle().stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+            Circle()
+                .stroke(Color.white.opacity(0.14), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: f)
                 .stroke(
-                    AngularGradient(gradient: Gradient(colors: [col.opacity(0.75), col]), center: .center),
+                    AngularGradient(gradient: Gradient(colors: [col.opacity(0.80), col]), center: .center),
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
             if !centerText.isEmpty {
                 Text(centerText)
-                    .font(.system(size: size * 0.27, weight: .bold, design: .rounded))
+                    .font(.system(size: fontSize, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
                     .monospacedDigit()
             }
@@ -738,7 +758,7 @@ struct RingGauge: View {
 struct HUDIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.90 : 1.0)
+            .scaleEffect(configuration.isPressed ? 0.92 : 1.0)
             .opacity(configuration.isPressed ? 0.75 : 1.0)
     }
 }
@@ -746,18 +766,22 @@ struct HUDIconButtonStyle: ButtonStyle {
 struct HeaderIconButton: View {
     let systemName: String
     let helpText: String
-    var buttonSize: CGFloat = 24
-    var iconSize: CGFloat = 11
+    var buttonSize: CGFloat = 26
+    var iconSize: CGFloat = 12
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: iconSize, weight: .bold))
-                .foregroundColor(.white.opacity(0.90))
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
                 .frame(width: buttonSize, height: buttonSize)
-                .background(Circle().fill(Color.white.opacity(0.10)))
-                .contentShape(Rectangle())
+                .background(
+                    Circle()
+                        .fill(Color.white.opacity(0.12))
+                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                )
+                .contentShape(Circle())
         }
         .buttonStyle(HUDIconButtonStyle())
         .help(helpText)
@@ -779,27 +803,27 @@ struct CollabFlowBridgeView: View {
                 let rawPhase: Double = forcePreviewPhase ?? (timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6)
                 flyingCanvas(phase: rawPhase)
             }
-            .frame(width: 62, height: 38)
+            .frame(width: 72, height: 46)
         } else {
             staticBridge
-                .frame(width: 62, height: 38)
+                .frame(width: 72, height: 46)
         }
     }
 
     private func flyingCanvas(phase: Double) -> some View {
         let goingRight = phase < 0.5
-        let u = goingRight ? (phase * 2.0) : ((phase - 0.5) * 2.0) // 0...1 along active arc
-        let easeU = u * u * (3.0 - 2.0 * u) // smoothstep
+        let u = goingRight ? (phase * 2.0) : ((phase - 0.5) * 2.0)
+        let easeU = u * u * (3.0 - 2.0 * u)
         let planeColor = goingRight
-            ? Color(red: 0.45, green: 0.72, blue: 1.0) // AGY -> Codex 蓝紫
-            : Color(red: 0.24, green: 0.90, blue: 0.70) // Codex -> AGY 翡翠青
+            ? Color(red: 0.45, green: 0.76, blue: 1.0)
+            : Color(red: 0.24, green: 0.92, blue: 0.72)
 
-        let w: CGFloat = 62
-        let h: CGFloat = 38
-        let startX: CGFloat = goingRight ? 6 : (w - 6)
-        let endX: CGFloat   = goingRight ? (w - 6) : 6
-        let midY: CGFloat   = goingRight ? 13 : 22
-        let arcLift: CGFloat = goingRight ? -9 : 9
+        let w: CGFloat = 72
+        let h: CGFloat = 46
+        let startX: CGFloat = goingRight ? 7 : (w - 7)
+        let endX: CGFloat   = goingRight ? (w - 7) : 7
+        let midY: CGFloat   = goingRight ? 15 : 26
+        let arcLift: CGFloat = goingRight ? -10 : 10
 
         func arcPoint(_ t: Double) -> CGPoint {
             let tt = CGFloat(max(0, min(1, t)))
@@ -813,80 +837,75 @@ struct CollabFlowBridgeView: View {
         let ahead = arcPoint(min(1.0, easeU + 0.04))
         let behind = arcPoint(max(0.0, easeU - 0.04))
         let angleRad = atan2(ahead.y - behind.y, ahead.x - behind.x)
-        // SF Symbol `paperplane.fill` points up-right (-45 deg), so +45 deg aligns tip to +X
         let angleDeg = Double(angleRad * 180.0 / .pi) + 45.0
 
         return ZStack {
-            // Subtle dual curved dashed flight paths
             Path { p in
-                p.move(to: CGPoint(x: 6, y: 13))
-                p.addQuadCurve(to: CGPoint(x: w - 6, y: 13), control: CGPoint(x: w * 0.5, y: 4))
+                p.move(to: CGPoint(x: 7, y: 15))
+                p.addQuadCurve(to: CGPoint(x: w - 7, y: 15), control: CGPoint(x: w * 0.5, y: 5))
             }
             .stroke(
-                Color(red: 0.45, green: 0.72, blue: 1.0).opacity(goingRight ? 0.55 : 0.16),
-                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])
+                Color(red: 0.45, green: 0.76, blue: 1.0).opacity(goingRight ? 0.65 : 0.20),
+                style: StrokeStyle(lineWidth: 1.4, dash: [3, 3])
             )
 
             Path { p in
-                p.move(to: CGPoint(x: w - 6, y: 22))
-                p.addQuadCurve(to: CGPoint(x: 6, y: 22), control: CGPoint(x: w * 0.5, y: 31))
+                p.move(to: CGPoint(x: w - 7, y: 26))
+                p.addQuadCurve(to: CGPoint(x: 7, y: 26), control: CGPoint(x: w * 0.5, y: 36))
             }
             .stroke(
-                Color(red: 0.24, green: 0.90, blue: 0.70).opacity(goingRight ? 0.16 : 0.55),
-                style: StrokeStyle(lineWidth: 1.2, dash: [3, 3])
+                Color(red: 0.24, green: 0.92, blue: 0.72).opacity(goingRight ? 0.20 : 0.65),
+                style: StrokeStyle(lineWidth: 1.4, dash: [3, 3])
             )
 
-            // 3 fading glowing contrail dots trailing behind the paper airplane
             ForEach(1..<4, id: \.self) { idx in
                 let trailT = easeU - Double(idx) * 0.085
                 if trailT > 0.02 {
                     let tp = arcPoint(trailT)
-                    let dotSize = CGFloat(4.2 - Double(idx) * 0.9)
+                    let dotSize = CGFloat(5.0 - Double(idx) * 1.0)
                     Circle()
-                        .fill(planeColor.opacity(0.75 - Double(idx) * 0.20))
+                        .fill(planeColor.opacity(0.85 - Double(idx) * 0.22))
                         .frame(width: dotSize, height: dotSize)
                         .position(tp)
                 }
             }
 
-            // Flying paper airplane
             Image(systemName: "paperplane.fill")
-                .font(.system(size: 11.5, weight: .bold))
+                .font(.system(size: 13, weight: .bold))
                 .foregroundColor(planeColor)
                 .shadow(color: planeColor.opacity(0.85), radius: 3)
                 .rotationEffect(.degrees(angleDeg))
                 .position(pos)
 
-            // Direction micro-label at bottom
             Text(goingRight ? (codexViaMCP ? "MCP派单" : "协同中") : "回传中")
-                .font(.system(size: 7.5, weight: .bold))
-                .foregroundColor(planeColor.opacity(0.90))
-                .position(x: w * 0.5, y: h - 3.5)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(planeColor)
+                .position(x: w * 0.5, y: h - 5)
         }
     }
 
     private var staticBridge: some View {
-        VStack(spacing: 2) {
-            HStack(spacing: 2) {
+        VStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Circle()
-                    .fill(mode == .antigravityBusy ? Color(red: 0.30, green: 0.70, blue: 1.0) : Color.white.opacity(0.25))
-                    .frame(width: 4, height: 4)
+                    .fill(mode == .antigravityBusy ? Color(red: 0.35, green: 0.74, blue: 1.0) : Color.white.opacity(0.35))
+                    .frame(width: 5, height: 5)
                 Rectangle()
-                    .fill(Color.white.opacity(mcpConfigured ? 0.25 : 0.10))
-                    .frame(width: 12, height: 1)
+                    .fill(Color.white.opacity(mcpConfigured ? 0.30 : 0.14))
+                    .frame(width: 14, height: 1)
                 Image(systemName: "paperplane")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(mcpConfigured ? Color.white.opacity(0.55) : Color.white.opacity(0.25))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(mcpConfigured ? Color.white.opacity(0.72) : Color.white.opacity(0.35))
                 Rectangle()
-                    .fill(Color.white.opacity(mcpConfigured ? 0.25 : 0.10))
-                    .frame(width: 12, height: 1)
+                    .fill(Color.white.opacity(mcpConfigured ? 0.30 : 0.14))
+                    .frame(width: 14, height: 1)
                 Circle()
-                    .fill(mode == .codexBusy ? Color(red: 0.20, green: 0.86, blue: 0.66) : Color.white.opacity(0.25))
-                    .frame(width: 4, height: 4)
+                    .fill(mode == .codexBusy ? Color(red: 0.24, green: 0.90, blue: 0.70) : Color.white.opacity(0.35))
+                    .frame(width: 5, height: 5)
             }
             Text(mcpConfigured ? "MCP 就绪" : "未连 MCP")
-                .font(.system(size: 7.8, weight: .medium))
-                .foregroundColor(.white.opacity(0.38))
+                .font(.system(size: 10, weight: .medium))
+                .foregroundColor(.white.opacity(0.62))
         }
     }
 }
@@ -904,44 +923,42 @@ struct LiveCollabCardView: View {
 
     var body: some View {
         let act = vm.activity
-        VStack(alignment: .leading, spacing: 7) {
-            // Card Header
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
                 Circle()
                     .fill(act.badgeColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
                 Text(statusHeadline(act))
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white.opacity(0.95))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
 
                 Button(action: { vm.toggleCollabGuide() }) {
-                    HStack(spacing: 3) {
-                        Text(vm.showCollabGuide ? "收起协作图" : "如何协同")
+                    HStack(spacing: 4) {
+                        Text(vm.showCollabGuide ? "收起" : "协作流程")
                         Image(systemName: vm.showCollabGuide ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
                     }
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(Color(red: 0.56, green: 0.80, blue: 1.0))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Color(red: 0.25, green: 0.55, blue: 0.95).opacity(0.22)))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color(red: 0.62, green: 0.84, blue: 1.0))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color(red: 0.26, green: 0.58, blue: 1.0).opacity(0.24)))
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
 
-            // Two Live AI Nodes + Animated Flying Paper Airplane Bridge
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 aiNodePill(
                     title: "Antigravity",
                     subtitle: act.agyRunning
                         ? "\(act.agyModelShort ?? "运行中") · \(act.agyActionLabel ?? "工作中")"
                         : "主控台 · 待命",
                     active: act.agyRunning,
-                    accent: Color(red: 0.28, green: 0.68, blue: 1.0)
+                    accent: Color(red: 0.36, green: 0.74, blue: 1.0)
                 )
 
                 CollabFlowBridgeView(
@@ -957,207 +974,216 @@ struct LiveCollabCardView: View {
                         ? "\(act.codexActionLabel ?? "编码中")\(act.codexWorktree ? " · WT" : "")"
                         : (act.mcpConfigured ? "代码引擎 · 就绪" : "未接入 MCP"),
                     active: act.codexRunning,
-                    accent: Color(red: 0.20, green: 0.86, blue: 0.66)
+                    accent: Color(red: 0.22, green: 0.90, blue: 0.70)
                 )
             }
 
-            // Live Task or Last Handoff Line
             if act.codexRunning, let summary = act.codexTaskSummary, !summary.isEmpty {
                 Text("⚡ 正在交接：\(summary)")
-                    .font(.system(size: 9.5))
-                    .foregroundColor(Color(red: 0.78, green: 0.66, blue: 1.0))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(red: 0.80, green: 0.68, blue: 1.0))
                     .lineLimit(1)
             } else if let handoff = act.lastHandoff, !handoff.isEmpty {
                 Text("最近协同：\(handoff)")
-                    .font(.system(size: 9.5))
-                    .foregroundColor(.white.opacity(0.48))
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundColor(.white.opacity(0.68))
                     .lineLimit(1)
             }
 
-            // Expandable "How You Work Together" Flow Diagram
             if vm.showCollabGuide {
-                Divider().background(Color.white.opacity(0.10))
-                VStack(alignment: .leading, spacing: 4.5) {
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                VStack(alignment: .leading, spacing: 6) {
                     collabStepRow(
                         num: "1",
-                        color: Color(red: 0.30, green: 0.68, blue: 1.0),
+                        color: Color(red: 0.34, green: 0.72, blue: 1.0),
                         title: "Antigravity 主控台",
-                        detail: "理解需求 · 架构设计 · 浏览器/视觉验收 · 多模态与办公"
+                        detail: "架构拆解 · 视觉/浏览器验收 · 多模态与跨应用"
                     )
                     collabStepRow(
                         num: "2",
-                        color: Color(red: 0.66, green: 0.48, blue: 1.0),
+                        color: Color(red: 0.68, green: 0.50, blue: 1.0),
                         title: "MCP 桥接派单",
-                        detail: "按需调用 codex_exec / worktree 并行隔离 / codex_review"
+                        detail: "调用 codex_exec / worktree 隔离 / codex_review"
                     )
                     collabStepRow(
                         num: "3",
-                        color: Color(red: 0.20, green: 0.84, blue: 0.58),
-                        title: "共享 AGENTS.md 回传验收",
-                        detail: "遵守同一份项目规范，Codex 产出自动交回 Antigravity 交付"
+                        color: Color(red: 0.22, green: 0.86, blue: 0.60),
+                        title: "共享 AGENTS.md 验收",
+                        detail: "统一项目规范，Codex 结果回传 Antigravity 交付"
                     )
                 }
-                .padding(.top, 2)
             }
         }
-        .padding(9)
+        .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.07))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(act.mode == .idle ? Color.white.opacity(0.10) : act.badgeColor.opacity(0.45), lineWidth: 0.9)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(act.mode == .idle ? Color.white.opacity(0.13) : act.badgeColor.opacity(0.55), lineWidth: 1)
                 )
         )
     }
 
     private func statusHeadline(_ act: LiveActivitySnapshot) -> String {
         switch act.mode {
-        case .collaborating: return "双 AI 实时协同中 (Antigravity ⇄ Codex)"
-        case .antigravityBusy: return "当前干活中：Antigravity (\(act.agyModelShort ?? "运行中"))"
-        case .codexBusy: return "当前干活中：OpenAI Codex"
-        case .idle: return act.mcpConfigured ? "实时状态：双方待命 · MCP 协同就绪" : "实时状态：待命中"
+        case .collaborating: return "双 AI 协同中 (Antigravity ⇄ Codex)"
+        case .antigravityBusy: return "工作中：Antigravity (\(act.agyModelShort ?? "运行中"))"
+        case .codexBusy: return "工作中：OpenAI Codex"
+        case .idle: return act.mcpConfigured ? "实时状态：待命 · MCP 协同就绪" : "实时状态：待命中"
         }
     }
 
     private func aiNodePill(title: String, subtitle: String, active: Bool, accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
                 Circle()
-                    .fill(active ? accent : Color.white.opacity(0.28))
-                    .frame(width: 6, height: 6)
+                    .fill(active ? accent : Color.white.opacity(0.35))
+                    .frame(width: 7, height: 7)
                 Text(title)
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(.white.opacity(active ? 1.0 : 0.72))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(active ? 1.0 : 0.82))
             }
             Text(subtitle)
-                .font(.system(size: 9.2, weight: active ? .semibold : .regular))
-                .foregroundColor(active ? accent : .white.opacity(0.48))
+                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                .foregroundColor(active ? accent : .white.opacity(0.65))
                 .lineLimit(1)
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(active ? accent.opacity(0.14) : Color.white.opacity(0.035))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(active ? accent.opacity(0.16) : Color.white.opacity(0.05))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(active ? accent.opacity(0.45) : Color.white.opacity(0.07), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(active ? accent.opacity(0.50) : Color.white.opacity(0.10), lineWidth: 1)
                 )
         )
     }
 
     private func collabStepRow(num: String, color: Color, title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: 8) {
             Text(num)
-                .font(.system(size: 9, weight: .heavy, design: .rounded))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
-                .frame(width: 15, height: 15)
-                .background(Circle().fill(color.opacity(0.85)))
-            VStack(alignment: .leading, spacing: 1) {
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(color))
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.white.opacity(0.92))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
                 Text(detail)
-                    .font(.system(size: 9.2))
-                    .foregroundColor(.white.opacity(0.58))
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.72))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
+// MARK: - Pool Card (Crisp Whole-Point Typography)
+
 struct PoolCardView: View {
     let pool: PoolItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
                 RingGauge(
                     fraction: pool.minFraction,
-                    size: 36,
-                    lineWidth: 4.2,
-                    centerText: pool.minPercent.map { "\($0)%" } ?? "--"
+                    size: 46,
+                    lineWidth: 5,
+                    centerText: pool.minPercent.map { "\($0)%" } ?? "--",
+                    fontSize: 13
                 )
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(pool.shortTitle)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.95))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
                         .lineLimit(1)
                     Text("最低可用池")
-                        .font(.system(size: 9.5))
-                        .foregroundColor(.white.opacity(0.50))
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.62))
                 }
                 Spacer(minLength: 0)
             }
 
-            Divider().background(Color.white.opacity(0.10))
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
 
-            VStack(spacing: 5) {
+            VStack(spacing: 8) {
                 ForEach(pool.buckets) { b in
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(b.label)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(.white.opacity(0.75))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.88))
                             Spacer()
                             Text(b.percentText)
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
                                 .foregroundColor(quotaColor(b.fraction))
                                 .monospacedDigit()
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule().fill(Color.white.opacity(0.14))
                                 Capsule()
                                     .fill(quotaColor(b.fraction))
-                                    .frame(width: max(3, geo.size.width * CGFloat(max(0, min(1, b.fraction ?? 0)))))
+                                    .frame(width: max(4, geo.size.width * CGFloat(max(0, min(1, b.fraction ?? 0)))))
                             }
                         }
-                        .frame(height: 4)
+                        .frame(height: 5)
 
                         if let cd = b.countdown, !cd.isEmpty {
                             Text("↻ \(cd)后重置")
-                                .font(.system(size: 9.2))
-                                .foregroundColor(.white.opacity(0.45))
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.64))
                                 .lineLimit(1)
                         } else {
                             Text("满额待命")
-                                .font(.system(size: 9.2))
-                                .foregroundColor(.white.opacity(0.38))
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.55))
                         }
                     }
                 }
             }
         }
-        .padding(9)
+        .padding(12)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(0.06))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.07))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.13), lineWidth: 1)
                 )
         )
     }
 }
 
+// MARK: - Main Dashboard View
+
 struct QuotaDashboardView: View {
     @ObservedObject var vm: QuotaViewModel
     var onCloseToMenuBar: () -> Void
+    var isSnapshotMode: Bool = false
+
+    private var reduceTransparency: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    }
 
     var body: some View {
-        if vm.isCompact {
-            compactCapsule
-        } else {
-            expandedDashboard
+        Group {
+            if vm.isCompact {
+                compactCapsule
+            } else {
+                expandedDashboard
+            }
         }
+        .environment(\.colorScheme, .dark)
     }
 
     private var compactCapsule: some View {
         HStack(spacing: 14) {
-            // Live active AI pill (2x legible font + flying paperplane when collaborating)
             HStack(spacing: 7) {
                 if vm.activity.mode == .collaborating {
                     TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tl in
@@ -1168,17 +1194,17 @@ struct QuotaDashboardView: View {
                         let rot = goRight ? 45.0 : -135.0
                         HStack(spacing: 6) {
                             Text("AGY")
-                                .font(.system(size: 17, weight: .heavy, design: .rounded))
-                                .foregroundColor(Color(red: 0.45, green: 0.74, blue: 1.0))
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .foregroundColor(Color(red: 0.45, green: 0.76, blue: 1.0))
                             Image(systemName: "paperplane.fill")
                                 .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(goRight ? Color(red: 0.55, green: 0.75, blue: 1.0) : Color(red: 0.24, green: 0.90, blue: 0.70))
+                                .foregroundColor(goRight ? Color(red: 0.55, green: 0.78, blue: 1.0) : Color(red: 0.24, green: 0.92, blue: 0.72))
                                 .rotationEffect(.degrees(rot))
-                                .offset(x: xOff, y: goRight ? -1.5 : 1.5)
+                                .offset(x: xOff, y: goRight ? -1 : 1)
                                 .frame(width: 24)
                             Text("Codex")
-                                .font(.system(size: 17, weight: .heavy, design: .rounded))
-                                .foregroundColor(Color(red: 0.24, green: 0.90, blue: 0.70))
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .foregroundColor(Color(red: 0.24, green: 0.92, blue: 0.72))
                         }
                     }
                     .fixedSize()
@@ -1187,16 +1213,17 @@ struct QuotaDashboardView: View {
                         .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
                         .frame(width: 11, height: 11)
                     Text(vm.activity.compactBadgeText)
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
-                        .foregroundColor(vm.activity.mode == .idle ? .white.opacity(0.75) : vm.activity.badgeColor)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(vm.activity.mode == .idle ? .white.opacity(0.88) : vm.activity.badgeColor)
                         .fixedSize()
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .background(
                 Capsule()
-                    .fill(vm.activity.badgeColor.opacity(vm.activity.mode == .idle ? 0.12 : 0.20))
+                    .fill(vm.activity.badgeColor.opacity(vm.activity.mode == .idle ? 0.14 : 0.22))
+                    .overlay(Capsule().stroke(vm.activity.badgeColor.opacity(0.35), lineWidth: 1))
             )
 
             ForEach(vm.pools) { pool in
@@ -1204,12 +1231,12 @@ struct QuotaDashboardView: View {
                     RingGauge(
                         fraction: pool.minFraction,
                         size: 34,
-                        lineWidth: 4.5,
+                        lineWidth: 5,
                         centerText: ""
                     )
                     Text(pool.key == "shared_gemini_main" ? "Gemini" : "Claude")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white.opacity(0.95))
+                        .foregroundColor(.white)
                         .fixedSize()
                     Text(pool.minPercent.map { "\($0)%" } ?? "--")
                         .font(.system(size: 22, weight: .heavy, design: .rounded))
@@ -1241,39 +1268,28 @@ struct QuotaDashboardView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .fixedSize(horizontal: true, vertical: true)
-        .background(glassBackground(cornerRadius: 32))
+        .background(glassSurface(cornerRadius: 34))
     }
 
     private var expandedDashboard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            // Header
+            HStack(spacing: 8) {
                 Circle()
                     .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
-                    .frame(width: 8, height: 8)
+                    .frame(width: 9, height: 9)
                 Text("模型剩余额度")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
 
                 Text(vm.tierName.replacingOccurrences(of: "Google AI ", with: ""))
-                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                    .foregroundColor(Color(red: 0.45, green: 0.78, blue: 1.0))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color(red: 0.25, green: 0.55, blue: 0.95).opacity(0.25)))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundColor(Color(red: 0.56, green: 0.84, blue: 1.0))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.58, blue: 1.0).opacity(0.28)))
 
                 Spacer(minLength: 4)
-
-                Button(action: { vm.showEffectiveCap.toggle() }) {
-                    Text(vm.showEffectiveCap ? "有效上限" : "单模型")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.85))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white.opacity(0.12)))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("切换显示『单模型窗口余量』或『叠加7天池后的实际可用上限』")
 
                 HeaderIconButton(
                     systemName: vm.isLoading ? "ellipsis" : "arrow.clockwise",
@@ -1284,14 +1300,14 @@ struct QuotaDashboardView: View {
 
                 HeaderIconButton(
                     systemName: "minus",
-                    helpText: "折叠为右上角迷你胶囊"
+                    helpText: "折叠为大字号迷你胶囊"
                 ) {
                     vm.toggleCompact()
                 }
 
                 HeaderIconButton(
                     systemName: "xmark",
-                    helpText: "收起至系统菜单栏（点击菜单栏 ⚡ 图标可随时重新打开）"
+                    helpText: "收起至系统菜单栏（点击顶栏 ⚡ 随时重开）"
                 ) {
                     onCloseToMenuBar()
                 }
@@ -1299,82 +1315,121 @@ struct QuotaDashboardView: View {
 
             if let err = vm.errorMessage {
                 Text("⚠️ \(err)")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.orange)
-                    .padding(8)
+                    .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.14)))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.16)))
             }
 
-            // Live AI Working Status & Collaboration Card
+            // Live AI Working Status & Flying Paper Airplane Collaboration Card
             LiveCollabCardView(vm: vm)
 
+            // Shared Quota Pool Cards
             if !vm.pools.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(vm.pools) { pool in
                         PoolCardView(pool: pool)
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 5.5) {
+            // Per-Model Section with Native Segmented Control
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("各模型实时余量")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.55))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.75))
                     Spacer()
-                    Text(vm.showEffectiveCap ? "综合周池上限" : "模型5h窗口")
-                        .font(.system(size: 9.5))
-                        .foregroundColor(.white.opacity(0.42))
-                }
-                .padding(.horizontal, 2)
-
-                ForEach(vm.models) { m in
-                    let dispFrac = vm.showEffectiveCap ? m.effectiveFraction : m.modelFraction
-                    let dispPct  = vm.showEffectiveCap ? m.effectivePercent  : m.modelPercent
-                    HStack(spacing: 7) {
-                        Circle()
-                            .fill(vendorBadgeColor(m.vendor))
-                            .frame(width: 6, height: 6)
-
-                        Text(m.name)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.92))
-                            .lineLimit(1)
-
-                        Spacer(minLength: 4)
-
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.white.opacity(0.11))
-                                Capsule()
-                                    .fill(quotaColor(dispFrac))
-                                    .frame(width: max(3, geo.size.width * CGFloat(max(0, min(1, dispFrac ?? 0)))))
-                            }
+                    HStack(spacing: 2) {
+                        Button(action: { vm.showEffectiveCap = false }) {
+                            Text("单模型 5h")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(vm.showEffectiveCap ? .white.opacity(0.62) : .white)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(vm.showEffectiveCap ? Color.clear : Color.white.opacity(0.18))
+                                )
+                                .contentShape(Rectangle())
                         }
-                        .frame(width: 68, height: 5)
+                        .buttonStyle(.plain)
 
-                        Text(dispPct.map { "\($0)%" } ?? "--")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundColor(quotaColor(dispFrac))
-                            .monospacedDigit()
-                            .frame(width: 36, alignment: .trailing)
+                        Button(action: { vm.showEffectiveCap = true }) {
+                            Text("周池上限")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(vm.showEffectiveCap ? .white : .white.opacity(0.62))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(vm.showEffectiveCap ? Color.white.opacity(0.18) : Color.clear)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.vertical, 2)
-                    .padding(.horizontal, 6)
+                    .padding(2)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white.opacity(0.035))
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                            )
                     )
+                }
+
+                VStack(spacing: 4) {
+                    ForEach(vm.models) { m in
+                        let dispFrac = vm.showEffectiveCap ? m.effectiveFraction : m.modelFraction
+                        let dispPct  = vm.showEffectiveCap ? m.effectivePercent  : m.modelPercent
+                        HStack(spacing: 9) {
+                            Circle()
+                                .fill(vendorBadgeColor(m.vendor))
+                                .frame(width: 7, height: 7)
+
+                            Text(m.name)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white.opacity(0.96))
+                                .lineLimit(1)
+
+                            Spacer(minLength: 6)
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.white.opacity(0.14))
+                                    Capsule()
+                                        .fill(quotaColor(dispFrac))
+                                        .frame(width: max(4, geo.size.width * CGFloat(max(0, min(1, dispFrac ?? 0)))))
+                                }
+                            }
+                            .frame(width: 84, height: 6)
+
+                            Text(dispPct.map { "\($0)%" } ?? "--")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(quotaColor(dispFrac))
+                                .monospacedDigit()
+                                .frame(width: 42, alignment: .trailing)
+                        }
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 10)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.white.opacity(0.055))
+                        )
+                    }
                 }
             }
 
+            // Crisp High-Contrast Footer
             HStack {
                 Button(action: { vm.revealEmail.toggle() }) {
                     let displayMail = vm.revealEmail ? vm.rawEmail : vm.maskedEmail
                     Text(displayMail.isEmpty ? "Antigravity Local Host" : displayMail)
-                        .font(.system(size: 9.5))
-                        .foregroundColor(.white.opacity(0.46))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.65))
                         .lineLimit(1)
                         .contentShape(Rectangle())
                 }
@@ -1382,35 +1437,48 @@ struct QuotaDashboardView: View {
                 .help("点击切换邮箱脱敏/完整显示")
 
                 Spacer()
-                Text("按住任意处拖动 · 更新 \(vm.updatedAt)")
-                    .font(.system(size: 9.2, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.42))
+                Text("更新 \(vm.updatedAt)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.65))
             }
             .padding(.top, 2)
         }
-        .padding(13)
-        .frame(width: 376)
-        .background(glassBackground(cornerRadius: 16))
+        .padding(16)
+        .frame(width: 416)
+        .background(glassSurface(cornerRadius: 18))
     }
 
-    private func glassBackground(cornerRadius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.90))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.0
-                    )
+    @ViewBuilder
+    private func glassSurface(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let darkTint = (reduceTransparency || isSnapshotMode) ? 0.94 : 0.72
+        ZStack {
+            if !reduceTransparency && !isSnapshotMode {
+                NativeGlassBackdrop(cornerRadius: cornerRadius)
+            }
+            shape.fill(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.11, green: 0.13, blue: 0.18).opacity(darkTint),
+                        Color(red: 0.07, green: 0.08, blue: 0.12).opacity(min(0.98, darkTint + 0.14))
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             )
+            shape.stroke(
+                LinearGradient(
+                    colors: [Color.white.opacity(0.28), Color.white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 1
+            )
+        }
     }
 }
 
-// MARK: - First-Mouse Interactive HostingView & Smooth-Drag Floating Panel
+// MARK: - First-Mouse Interactive HostingView & Pixel-Aligned Smooth-Drag Floating Panel
 
 final class InteractiveHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
@@ -1442,8 +1510,14 @@ final class FloatingQuotaPanel: NSPanel {
                 let dy = cur.y - startMouse.y
                 if didDragBeyondThreshold || hypot(dx, dy) > 3.5 {
                     didDragBeyondThreshold = true
-                    let nextOrigin = NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy)
-                    setFrameOrigin(nextOrigin)
+                    let rawRect = NSRect(
+                        x: startOrigin.x + dx,
+                        y: startOrigin.y + dy,
+                        width: frame.width,
+                        height: frame.height
+                    )
+                    let aligned = (screen ?? NSScreen.main)?.backingAlignedRect(rawRect, options: .alignAllEdgesNearest) ?? rawRect
+                    setFrameOrigin(aligned.origin)
                     onUserDraggedWindow?(frame)
                     return
                 }
@@ -1501,7 +1575,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.resizeKeepingCurrentTopRightAnchor(animated: false)
             if let snapPath = self?.snapshotOutputPath {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    self?.exportSnapshotAndExit(to: snapPath)
+                    self?.exportRetinaSnapshotAndExit(to: snapPath)
                 }
             }
         }
@@ -1571,7 +1645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting.sizingOptions = [.intrinsicContentSize]
 
         panel = FloatingQuotaPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 376, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 416, height: 640),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -1590,8 +1664,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.onUserDraggedWindow = { [weak self] newFrame in
             guard let self = self else { return }
             UserDefaults.standard.set(true, forKey: self.kHasCustomAnchor)
-            UserDefaults.standard.set(Double(newFrame.maxX), forKey: self.kAnchorMaxX)
-            UserDefaults.standard.set(Double(newFrame.maxY), forKey: self.kAnchorMaxY)
+            UserDefaults.standard.set(Double(newFrame.maxX.rounded()), forKey: self.kAnchorMaxX)
+            UserDefaults.standard.set(Double(newFrame.maxY.rounded()), forKey: self.kAnchorMaxY)
         }
 
         if UserDefaults.standard.bool(forKey: kHasCustomAnchor) {
@@ -1629,27 +1703,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyTopRightAnchor(maxX: CGFloat, maxY: CGFloat, animated: Bool) {
         panel.contentView?.layoutSubtreeIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 376, height: 540)
-        let w = max(fitting.width, vm.isCompact ? 360 : 376)
-        let h = max(fitting.height, vm.isCompact ? 58 : 220)
+        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 416, height: 620)
+        let w = max(fitting.width, vm.isCompact ? 360 : 416).rounded()
+        let h = max(fitting.height, vm.isCompact ? 60 : 240).rounded()
 
-        var x = maxX - w
-        var y = maxY - h
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
+        var x = (maxX - w).rounded()
+        var y = (maxY - h).rounded()
+        let targetScreen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        if let screen = targetScreen {
             let vf = screen.visibleFrame
             x = min(max(x, vf.minX + 8), vf.maxX - w - 8)
             y = min(max(y, vf.minY + 8), vf.maxY - h - 8)
         }
-        panel.setFrame(NSRect(x: x, y: y, width: w, height: h), display: true, animate: animated)
+        let rawRect = NSRect(x: x, y: y, width: w, height: h)
+        let aligned = targetScreen?.backingAlignedRect(rawRect, options: .alignAllEdgesNearest) ?? rawRect
+        panel.setFrame(aligned, display: true, animate: animated)
     }
 
-    private func exportSnapshotAndExit(to path: String) {
-        guard let view = panel.contentView else { NSApp.terminate(nil); return }
-        panel.setContentSize(view.fittingSize)
-        view.layoutSubtreeIfNeeded()
-        let b = view.bounds
-        if let rep = view.bitmapImageRepForCachingDisplay(in: b) {
-            view.cacheDisplay(in: b, to: rep)
+    private func exportRetinaSnapshotAndExit(to path: String) {
+        let snapView = QuotaDashboardView(vm: vm, onCloseToMenuBar: {}, isSnapshotMode: true)
+        let renderer = ImageRenderer(content: snapView)
+        renderer.scale = 2.0
+        if let cgImage = renderer.cgImage {
+            let rep = NSBitmapImageRep(cgImage: cgImage)
             if let png = rep.representation(using: .png, properties: [:]) {
                 try? png.write(to: URL(fileURLWithPath: path))
             }
