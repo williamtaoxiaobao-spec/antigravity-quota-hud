@@ -47,6 +47,7 @@ enum CollabMode: Equatable {
     case collaborating
     case antigravityBusy
     case codexBusy
+    case geminiBusy
     case idle
 }
 
@@ -62,6 +63,12 @@ struct LiveActivitySnapshot {
     let codexTaskSummary: String?
     let codexRepo: String?
     let codexWorktree: Bool
+    let geminiInstalled: Bool
+    let geminiRunning: Bool
+    let geminiFrontmost: Bool
+    let geminiViaBridge: Bool
+    let geminiActionLabel: String?
+    let geminiTaskSummary: String?
     let mcpConfigured: Bool
     let lastHandoff: String?
 
@@ -77,19 +84,33 @@ struct LiveActivitySnapshot {
         codexTaskSummary: nil,
         codexRepo: nil,
         codexWorktree: false,
+        geminiInstalled: false,
+        geminiRunning: false,
+        geminiFrontmost: false,
+        geminiViaBridge: false,
+        geminiActionLabel: nil,
+        geminiTaskSummary: nil,
         mcpConfigured: false,
         lastHandoff: nil
     )
 
+    var activeCount: Int {
+        (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0)
+    }
+
     var compactBadgeText: String {
         switch mode {
         case .collaborating:
+            if agyRunning && codexRunning && geminiRunning { return "三侠协同" }
+            if geminiRunning && !codexRunning { return "AGY⇄Gemini" }
             return "AGY⇄Codex"
         case .antigravityBusy:
             if let m = agyModelShort, !m.isEmpty { return m }
             return "AGY 工作中"
         case .codexBusy:
             return "Codex 工作中"
+        case .geminiBusy:
+            return "Gemini 工作中"
         case .idle:
             return "待命"
         }
@@ -98,11 +119,13 @@ struct LiveActivitySnapshot {
     var badgeColor: Color {
         switch mode {
         case .collaborating:
-            return Color(red: 0.68, green: 0.48, blue: 1.0)
+            return Color(red: 0.72, green: 0.50, blue: 1.0)
         case .antigravityBusy:
             return Color(red: 0.28, green: 0.72, blue: 1.0)
         case .codexBusy:
             return Color(red: 0.20, green: 0.88, blue: 0.68)
+        case .geminiBusy:
+            return Color(red: 0.76, green: 0.48, blue: 1.0)
         case .idle:
             return Color(red: 0.24, green: 0.86, blue: 0.58)
         }
@@ -271,6 +294,47 @@ enum AntigravityLocalClient {
             codexActionLabel = "太极云剑"
         }
 
+        // 检测 Gemini（本机 Gemini.app 原生客户端 + Antigravity⇄Gemini 协同遥测）
+        let geminiBridgePath = home.appendingPathComponent(".gemini/config/mcp-servers/gemini-bridge/live_state.json")
+        var geminiViaBridge = false
+        var geminiActionLabel: String? = nil
+        var geminiTaskSummary: String? = nil
+        if let d = try? Data(contentsOf: geminiBridgePath),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            if lastHandoff == nil, let lh = j["lastHandoff"] as? String {
+                lastHandoff = lh
+            }
+            let active = (j["active"] as? Bool) ?? false
+            let pidNum = (j["pid"] as? Int) ?? 0
+            let startedMs = (j["startedAtMs"] as? Double) ?? 0
+            let ageSec = (Date().timeIntervalSince1970 * 1000.0 - startedMs) / 1000.0
+            let alive = pidNum > 0 && kill(Int32(pidNum), 0) == 0
+            if active && alive && ageSec < 660 {
+                geminiViaBridge = true
+                geminiActionLabel = (j["actionLabel"] as? String) ?? "星月双斩"
+                geminiTaskSummary = j["taskSummary"] as? String
+            }
+        }
+
+        let geminiAppState = inspectNativeGeminiApp()
+        let demoGeminiActive = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_GEMINI_ACTIVE"] == "1"
+        let geminiInstalled = geminiAppState.installed || geminiViaBridge || demoGeminiActive
+        let geminiFrontmost = geminiAppState.frontmost
+        let geminiRunning = geminiViaBridge || geminiAppState.active || demoGeminiActive
+        if geminiRunning && geminiActionLabel == nil {
+            if let demoMove = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"], !demoMove.isEmpty {
+                geminiActionLabel = demoMove
+            } else if geminiAppState.frontmost && geminiAppState.cpu >= 6.0 {
+                geminiActionLabel = "缠头裹脑"
+            } else if geminiAppState.frontmost {
+                geminiActionLabel = "顺水推舟"
+            } else if geminiAppState.cpu >= 10.0 {
+                geminiActionLabel = "转身截刀"
+            } else {
+                geminiActionLabel = "星月双斩"
+            }
+        }
+
         var agyRunning = false
         var agyModelShort: String? = nil
         var agyActionLabel: String? = nil
@@ -323,13 +387,16 @@ enum AntigravityLocalClient {
             }
         }
 
+        let activeTotal = (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0)
         let mode: CollabMode
-        if codexViaMCP || (agyRunning && codexRunning) {
+        if codexViaMCP || geminiViaBridge || activeTotal >= 2 {
             mode = .collaborating
         } else if agyRunning {
             mode = .antigravityBusy
         } else if codexRunning {
             mode = .codexBusy
+        } else if geminiRunning {
+            mode = .geminiBusy
         } else {
             mode = .idle
         }
@@ -346,9 +413,44 @@ enum AntigravityLocalClient {
             codexTaskSummary: codexTaskSummary,
             codexRepo: codexRepo,
             codexWorktree: codexWorktree,
+            geminiInstalled: geminiInstalled,
+            geminiRunning: geminiRunning,
+            geminiFrontmost: geminiFrontmost,
+            geminiViaBridge: geminiViaBridge,
+            geminiActionLabel: geminiActionLabel,
+            geminiTaskSummary: geminiTaskSummary,
             mcpConfigured: mcpConfigured,
             lastHandoff: lastHandoff
         )
+    }
+
+    private static func inspectNativeGeminiApp() -> (installed: Bool, frontmost: Bool, active: Bool, cpu: Double) {
+        let installed = FileManager.default.fileExists(atPath: "/Applications/Gemini.app")
+        let apps = NSWorkspace.shared.runningApplications.filter {
+            $0.bundleIdentifier == "com.google.GeminiMacOS"
+        }
+        guard let app = apps.first else {
+            return (installed, false, false, 0.0)
+        }
+        let frontmost = (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.google.GeminiMacOS")
+        var cpuVal = 0.0
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/ps")
+        proc.arguments = ["-o", "%cpu=", "-p", "\(app.processIdentifier)"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            if let str = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let v = Double(str) {
+                cpuVal = v
+            }
+        } catch {}
+        let active = frontmost || cpuVal >= 10.0
+        return (true, frontmost, active, cpuVal)
     }
 
     private static func isStandaloneCodexRunning() -> Bool {
@@ -585,6 +687,7 @@ final class QuotaViewModel: ObservableObject {
     @Published var isCompact: Bool = UserDefaults.standard.bool(forKey: "QuotaHUD_IsCompact")
     @Published var showEffectiveCap: Bool = false
     @Published var showCollabGuide: Bool = false
+    @Published var forceShowGemini: Bool = false
 
     var onStatusSummaryChanged: ((String) -> Void)?
     var onLayoutNeeded: ((Bool) -> Void)?
@@ -626,6 +729,11 @@ final class QuotaViewModel: ObservableObject {
         onLayoutNeeded?(true)
     }
 
+    func toggleGeminiArena() {
+        forceShowGemini.toggle()
+        onLayoutNeeded?(true)
+    }
+
     func refresh() {
         guard !isLoading else { return }
         isLoading = true
@@ -660,9 +768,14 @@ final class QuotaViewModel: ObservableObject {
             let live = await AntigravityLocalClient.fetchLiveActivity(aliasMap: mapCopy)
             self.isPollingActivity = false
             let modeChanged = (self.activity.mode != live.mode) || (self.activity.compactBadgeText != live.compactBadgeText)
+            let geminiExpandedBefore = self.activity.geminiRunning || self.activity.geminiViaBridge
+            let geminiExpandedAfter = live.geminiRunning || live.geminiViaBridge
             self.activity = live
             if modeChanged {
                 self.onStatusSummaryChanged?(self.makeMenuBarText())
+            }
+            if geminiExpandedBefore != geminiExpandedAfter && !self.forceShowGemini {
+                self.onLayoutNeeded?(true)
             }
         }
     }
@@ -672,9 +785,10 @@ final class QuotaViewModel: ObservableObject {
         let c = pools.first(where: { $0.key == "shared_3p_pool" })?.minPercent
         let suffix: String
         switch activity.mode {
-        case .collaborating: suffix = " · AGY⇄Codex"
+        case .collaborating: suffix = " · \(activity.compactBadgeText)"
         case .antigravityBusy: suffix = " · AGY"
         case .codexBusy: suffix = " · Codex"
+        case .geminiBusy: suffix = " · Gemini"
         case .idle: suffix = ""
         }
         if let g, let c { return "⚡ G:\(g)% C:\(c)%\(suffix)" }
@@ -1561,6 +1675,433 @@ struct SwordFighterView: View {
     }
 }
 
+// MARK: - Gemini Bagua Broadsword Fighter (八卦刀 / 雁翎刀 · 2-Bone IK)
+
+private enum BaguaBladeMove {
+    case chantouWrap     // 缠头裹脑：八卦摆扣步、大刀绕头顶过背画满圆护身再斜劈横扫
+    case shunshuiPush    // 顺水推舟：低弓步前压、左手护推刀背、八卦大刀顺势平推横斩
+    case xingyueTwin     // 星月双斩：上撩星斩接猛踏弓步下劈月斩，紫金双月牙刀气交错
+    case zhuanshenCut    // 转身截刀：八卦坐盘沉腰、左手护心掌、大刀凌厉斜截护身
+
+    init(label: String?) {
+        let s = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"] ?? (label ?? "")
+        if s.contains("顺水") { self = .shunshuiPush }
+        else if s.contains("星月") { self = .xingyueTwin }
+        else if s.contains("截刀") || s.contains("转身") { self = .zhuanshenCut }
+        else { self = .chantouWrap }
+    }
+}
+
+struct BladeFighterView: View {
+    let active: Bool
+    let moveName: String?
+    let layoutSize: CGFloat
+    let scale: CGFloat
+    let forcePhase: Double?
+
+    var body: some View {
+        let shouldAnimate = active && (forcePhase == nil)
+        let canvasW = 220 * scale
+        let canvasH = 114 * scale
+        let move = BaguaBladeMove(label: moveName)
+        ZStack {
+            if active || forcePhase != nil {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
+                    let period: Double = (move == .xingyueTwin) ? 2.4 : 2.7
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
+                    baguaBladeCanvas(phase: phase, fighting: true, move: move)
+                }
+                .frame(width: canvasW, height: canvasH)
+                .allowsHitTesting(false)
+            } else {
+                baguaBladeCanvas(phase: 0, fighting: false, move: move)
+                    .frame(width: canvasW, height: canvasH)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: layoutSize, height: layoutSize)
+    }
+
+    private struct BladePose {
+        let hip: (Double, Double)
+        let torsoLean: Double
+        let backFoot: (Double, Double)
+        let frontFoot: (Double, Double)
+        let bladeHand: (Double, Double)
+        let palmHand: (Double, Double)
+        let bladeAngle: Double
+        let bladeCurveSign: Double // +1 or -1 for blade belly orientation
+    }
+
+    private func evalBladePose(phase: Double, move: BaguaBladeMove) -> BladePose {
+        let twoPi = 2.0 * .pi
+        let a = phase * twoPi
+
+        switch move {
+        case .chantouWrap:
+            // 缠头裹脑：0..0.45 绕头顶过背画护身圆弧 -> 0.45..0.82 猛然弓步大弧劈斩向右前 -> 0.82..1.0 收势
+            if phase < 0.45 {
+                let u = phase / 0.45
+                let hip = (-2.0 * sin(u * .pi), 3.0 + 1.0 * sin(u * .pi))
+                let torsoLean = -0.10 * sin(u * .pi)
+                let backFoot = (-8.5, 14.5)
+                let frontFoot = (8.8, 14.5)
+                // 右手绕头顶后上方划圆
+                let wrapA = -2.6 + u * 2.2
+                let bladeHand = (hip.0 + cos(wrapA) * 7.5, hip.1 - 10.5 + sin(wrapA) * 4.5)
+                let palmHand = (hip.0 - 7.5, hip.1 - 6.0)
+                let bladeAngle = -2.4 + u * 1.9
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+            } else if phase < 0.82 {
+                let u = (phase - 0.45) / 0.37
+                let slash = 1.0 - pow(1.0 - min(1.0, u * 1.55), 3.0)
+                let hip = (6.0 * slash, 3.0 + 2.6 * slash)
+                let torsoLean = 0.28 * slash
+                let backFoot = (-10.2, 14.5)
+                let frontFoot = (8.8 + 3.2 * slash, 14.5)
+                let bladeHand = (hip.0 + 2.0 + 9.0 * slash, hip.1 - 11.5 + 8.5 * slash)
+                let palmHand = (hip.0 - 9.5, hip.1 - 9.0 - 2.0 * slash)
+                let bladeAngle = -0.5 + 0.82 * slash // 自右上劈斩至右前下方！
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+            } else {
+                let u = (phase - 0.82) / 0.18
+                let e = u * u * (3.0 - 2.0 * u)
+                let hip = (6.0 * (1.0 - e), 5.6 * (1.0 - e) + 3.0 * e)
+                let torsoLean = 0.28 * (1.0 - e)
+                let backFoot = (-10.2 * (1.0 - e) - 8.5 * e, 14.5)
+                let frontFoot = (12.0 * (1.0 - e) + 8.8 * e, 14.5)
+                let bladeHand = (hip.0 + 11.0 * (1.0 - e) - 4.0 * e, hip.1 - 3.0 * (1.0 - e) - 11.0 * e)
+                let palmHand = (hip.0 - 9.5 * (1.0 - e) - 7.5 * e, hip.1 - 11.0 * (1.0 - e) - 6.0 * e)
+                let bladeAngle = 0.32 * (1.0 - e) - 2.4 * e
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+            }
+
+        case .shunshuiPush:
+            // 顺水推舟：0..0.32 后坐收刀蓄势 -> 0.32..0.76 弓步前压、左手护推刀背、大刀水平前推横扫 -> 0.76..1.0 回抽
+            let p: Double
+            if phase < 0.32 {
+                p = 0.10 * sin((phase / 0.32) * .pi)
+            } else if phase < 0.76 {
+                let u = (phase - 0.32) / 0.44
+                p = 1.0 - pow(1.0 - min(1.0, u * 1.5), 3.0)
+            } else {
+                let u = (phase - 0.76) / 0.24
+                p = 1.0 - (u * u * (3.0 - 2.0 * u))
+            }
+            let hip = (-2.5 + 8.5 * p, 3.2 + 2.4 * p)
+            let torsoLean = -0.06 + 0.34 * p
+            let backFoot = (-10.5, 14.5)
+            let frontFoot = (8.5 + 3.5 * p, 14.5)
+            let bladeHand = (hip.0 + 1.5 + 9.5 * p, hip.1 - 5.2 - 1.2 * p)
+            // 左手立掌护推在刀背附近（顺水推舟经典双手合劲！）
+            let palmHand = (bladeHand.0 - 2.0 + 5.5 * p, bladeHand.1 - 3.2)
+            let bladeAngle = -0.35 + 0.32 * p
+            return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+
+        case .xingyueTwin:
+            // 星月双斩：0..0.46 上撩星斩（由右下向左上方挑斩） -> 0.46..0.84 猛踏弓步下劈月斩 -> 0.84..1.0 回势
+            if phase < 0.46 {
+                let u = phase / 0.46
+                let e = u * u * (3.0 - 2.0 * u)
+                let hip = (-1.5 + 2.5 * e, 4.2 - 1.4 * e)
+                let torsoLean = -0.05 + 0.10 * e
+                let backFoot = (-8.8, 14.5)
+                let frontFoot = (8.8, 14.5)
+                let bladeHand = (hip.0 + 6.5, hip.1 - 2.0 - 9.0 * e)
+                let palmHand = (hip.0 - 8.5, hip.1 - 6.0 - 3.5 * e)
+                let bladeAngle = 0.52 - 1.45 * e // 上撩星斩！
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: -1.0)
+            } else if phase < 0.84 {
+                let u = (phase - 0.46) / 0.38
+                let cleave = 1.0 - pow(1.0 - min(1.0, u * 1.6), 3.0)
+                let hip = (1.0 + 5.5 * cleave, 2.8 + 3.2 * cleave)
+                let torsoLean = 0.05 + 0.32 * cleave
+                let backFoot = (-10.5, 14.5)
+                let frontFoot = (8.8 + 3.4 * cleave, 14.5)
+                let bladeHand = (hip.0 + 6.5 + 4.0 * cleave, hip.1 - 11.0 + 9.2 * cleave)
+                let palmHand = (hip.0 - 9.5, hip.1 - 9.5)
+                let bladeAngle = -0.93 + 1.38 * cleave // 下劈月斩！
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+            } else {
+                let u = (phase - 0.84) / 0.16
+                let e = u * u * (3.0 - 2.0 * u)
+                let hip = (6.5 * (1.0 - e) - 1.5 * e, 6.0 * (1.0 - e) + 4.2 * e)
+                let torsoLean = 0.37 * (1.0 - e) - 0.05 * e
+                let backFoot = (-10.5 * (1.0 - e) - 8.8 * e, 14.5)
+                let frontFoot = (12.2 * (1.0 - e) + 8.8 * e, 14.5)
+                let bladeHand = (hip.0 + 10.5 * (1.0 - e) + 6.5 * e, hip.1 - 1.8 * (1.0 - e) - 2.0 * e)
+                let palmHand = (hip.0 - 9.5 * (1.0 - e) - 8.5 * e, hip.1 - 9.5 * (1.0 - e) - 6.0 * e)
+                let bladeAngle = 0.45 * (1.0 - e) + 0.52 * e
+                return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+            }
+
+        case .zhuanshenCut:
+            // 转身截刀：八卦沉腰坐盘，大刀利落斜截护身，左手护心掌
+            let sway = sin(a)
+            let hip = (sway * 3.0, 5.2 + 1.0 * abs(sway))
+            let torsoLean = 0.12 + 0.14 * sway
+            let backFoot = (-9.5, 14.5)
+            let frontFoot = (10.2, 14.5)
+            let bladeHand = (hip.0 + 7.5 + 3.0 * cos(a), hip.1 - 6.8 + 2.5 * sway)
+            let palmHand = (hip.0 - 3.0, hip.1 - 7.5) // 护心掌
+            let bladeAngle = -0.35 + 0.55 * sway
+            return BladePose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, bladeHand: bladeHand, palmHand: palmHand, bladeAngle: bladeAngle, bladeCurveSign: 1.0)
+        }
+    }
+
+    private func drawCurvedBroadsword(
+        ctx: inout GraphicsContext,
+        pt: ((Double, Double)) -> CGPoint,
+        hand: (Double, Double),
+        angle: Double,
+        curveSign: Double,
+        s: CGFloat,
+        gold: Color,
+        violet: Color,
+        amber: Color,
+        sashWave: Double
+    ) {
+        let dx = cos(angle), dy = sin(angle)
+        let nx = -dy * curveSign, ny = dx * curveSign // 刀刃/刀肚方向
+        let pommel = (hand.0 - dx * 6.5, hand.1 - dy * 6.5)
+        let bladeLen = 62.0
+
+        // 雁翎八卦大刀轮廓：刀背微弧、刀肚外扩呈雁翎形、锋锐刀尖！
+        let baseBack = (hand.0 + dx * 2.5 - nx * 1.4, hand.1 + dy * 2.5 - ny * 1.4)
+        let baseEdge = (hand.0 + dx * 2.5 + nx * 2.2, hand.1 + dy * 2.5 + ny * 2.2)
+        let midBack = (hand.0 + dx * (bladeLen * 0.55) - nx * 2.2, hand.1 + dy * (bladeLen * 0.55) - ny * 2.2)
+        let bellyEdge = (hand.0 + dx * (bladeLen * 0.72) + nx * 6.2, hand.1 + dy * (bladeLen * 0.72) + ny * 6.2)
+        let tip = (hand.0 + dx * bladeLen - nx * 2.4, hand.1 + dy * bladeLen - ny * 2.4)
+
+        // 飘扬双缕紫金刀彩（系于刀环，随大刀劈斩猎猎翻飞）
+        for (idx, col) in [(0.0, violet), (1.0, amber)] {
+            var sash = Path()
+            sash.move(to: pt(pommel))
+            let spread = (idx == 0 ? -3.0 : 3.2)
+            sash.addCurve(
+                to: pt((pommel.0 - dx * 15.0 - 4.0, pommel.1 + 14.0 + spread + sashWave * 3.5)),
+                control1: pt((pommel.0 - dx * 6.0 + sashWave * 5.0, pommel.1 + 5.5 + spread * 0.5)),
+                control2: pt((pommel.0 - dx * 11.0 - sashWave * 5.0, pommel.1 + 10.5 + spread))
+            )
+            ctx.stroke(sash, with: .color(col.opacity(0.92)), style: StrokeStyle(lineWidth: 1.75 * s, lineCap: .round))
+        }
+
+        // 刀柄
+        var hilt = Path()
+        hilt.move(to: pt(pommel))
+        hilt.addLine(to: pt((hand.0 + dx * 2.5, hand.1 + dy * 2.5)))
+        ctx.stroke(hilt, with: .color(Color(white: 0.42)), style: StrokeStyle(lineWidth: 2.2 * s, lineCap: .round))
+
+        // 亮银雁翎刀身（填充 + 刀背高光）
+        var blade = Path()
+        blade.move(to: pt(baseBack))
+        blade.addQuadCurve(to: pt(tip), control: pt(midBack))
+        blade.addQuadCurve(to: pt(baseEdge), control: pt(bellyEdge))
+        blade.closeSubpath()
+        ctx.fill(
+            blade,
+            with: .linearGradient(
+                Gradient(colors: [Color.white, Color(red: 0.86, green: 0.82, blue: 1.0)]),
+                startPoint: pt(tip),
+                endPoint: pt(baseBack)
+            )
+        )
+
+        // 金盘护手（八卦刀标志性圆盘刀格）
+        var guardP = Path()
+        guardP.move(to: pt((hand.0 + dx * 2.5 + nx * 4.2, hand.1 + dy * 2.5 + ny * 4.2)))
+        guardP.addLine(to: pt((hand.0 + dx * 2.5 - nx * 4.2, hand.1 + dy * 2.5 - ny * 4.2)))
+        ctx.stroke(guardP, with: .color(gold), style: StrokeStyle(lineWidth: 2.5 * s, lineCap: .round))
+    }
+
+    private func baguaBladeCanvas(phase: Double, fighting: Bool, move: BaguaBladeMove) -> some View {
+        Canvas { ctx, sz in
+            let s = scale
+            let cx = sz.width * 0.44
+            let cy = sz.height * 0.58
+            func pt(_ p: (Double, Double)) -> CGPoint {
+                CGPoint(x: cx + p.0 * s, y: cy + p.1 * s)
+            }
+
+            let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
+            let violet = Color(red: 0.72, green: 0.48, blue: 1.0)
+            let amber = Color(red: 1.00, green: 0.74, blue: 0.32)
+            let gold = Color(red: 1.00, green: 0.82, blue: 0.34)
+            let lw = max(1.6, 2.0 * s)
+
+            if !fighting {
+                // 待命：按刀待命（立身沉稳，雁翎大刀斜倚身后/右肩）
+                let hip = (0.0, 2.8)
+                let shoulder = (0.0, -6.8)
+                let head = (0.0, -12.6)
+                let backFoot = (-4.8, 14.5)
+                let frontFoot = (4.8, 14.5)
+                let backKnee = solveIK2D(root: hip, target: backFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let frontKnee = solveIK2D(root: hip, target: frontFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let bladeHand = (6.8, -1.2)
+                let palmHand = (-6.0, 1.8)
+                let bladeElbow = solveIK2D(root: shoulder, target: bladeHand, l1: 6.2, l2: 6.2, bendSign: 1.0)
+                let palmElbow = solveIK2D(root: shoulder, target: palmHand, l1: 6.2, l2: 6.2, bendSign: -1.0)
+
+                ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.3 * s, y: pt(head).y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+                var stick = Path()
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(hip))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(backKnee)); stick.addLine(to: pt(backFoot))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(frontKnee)); stick.addLine(to: pt(frontFoot))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(bladeElbow)); stick.addLine(to: pt(bladeHand))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(palmElbow)); stick.addLine(to: pt(palmHand))
+                ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+                drawCurvedBroadsword(ctx: &ctx, pt: pt, hand: bladeHand, angle: -1.08, curveSign: 1.0, s: s, gold: gold, violet: violet, amber: amber, sashWave: 0.0)
+                return
+            }
+
+            let pose = evalBladePose(phase: phase, move: move)
+            let torsoLen = 9.6
+            let shoulder = (pose.hip.0 + sin(pose.torsoLean) * torsoLen, pose.hip.1 - cos(pose.torsoLean) * torsoLen)
+            let head = (shoulder.0 + sin(pose.torsoLean * 0.65) * 5.4, shoulder.1 - cos(pose.torsoLean * 0.65) * 5.4)
+
+            let backKnee = solveIK2D(root: pose.hip, target: pose.backFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let frontKnee = solveIK2D(root: pose.hip, target: pose.frontFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let bladeElbow = solveIK2D(root: shoulder, target: pose.bladeHand, l1: 6.6, l2: 6.6, bendSign: 1.0)
+            let palmElbow = solveIK2D(root: shoulder, target: pose.palmHand, l1: 6.4, l2: 6.4, bendSign: -1.0)
+
+            let a = phase * 2.0 * .pi
+
+            // 飘逸紫金武者长发带
+            var ribbon = Path()
+            ribbon.move(to: pt((head.0 - 2.8, head.1 - 0.5)))
+            ribbon.addQuadCurve(
+                to: pt((head.0 - 15.0 - pose.torsoLean * 6.0, head.1 + 2.5 + sin(a * 2.0) * 2.8)),
+                control: pt((head.0 - 9.0, head.1 - 3.5 - cos(a * 2.0) * 2.2))
+            )
+            ctx.stroke(ribbon, with: .color(violet), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+
+            // 凌厉紫金月牙刀气轨迹（按真实招式轨迹采样！）
+            let bladeLen = 62.0
+            var slashTrail = Path()
+            for step in 0...14 {
+                let backPhase = (phase - Double(step) * 0.026 + 1.0).truncatingRemainder(dividingBy: 1.0)
+                let pp = evalBladePose(phase: backPhase, move: move)
+                let pTx = pp.bladeHand.0 + cos(pp.bladeAngle) * bladeLen
+                let pTy = pp.bladeHand.1 + sin(pp.bladeAngle) * bladeLen
+                if step == 0 { slashTrail.move(to: pt((pTx, pTy))) }
+                else { slashTrail.addLine(to: pt((pTx, pTy))) }
+            }
+            let tipNow = (pose.bladeHand.0 + cos(pose.bladeAngle) * bladeLen, pose.bladeHand.1 + sin(pose.bladeAngle) * bladeLen)
+            ctx.stroke(
+                slashTrail,
+                with: .linearGradient(
+                    Gradient(colors: [amber.opacity(0.95), violet.opacity(0.75), violet.opacity(0.0)]),
+                    startPoint: pt(tipNow),
+                    endPoint: pt(pose.bladeHand)
+                ),
+                style: StrokeStyle(lineWidth: 3.4 * s, lineCap: .round, lineJoin: .round)
+            )
+
+            // 头部 + 躯干 + 八卦步法 + 双臂
+            ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.2 * s, y: pt(head).y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
+            var body = Path()
+            body.move(to: pt(shoulder)); body.addLine(to: pt(pose.hip))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(backKnee)); body.addLine(to: pt(pose.backFoot))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(frontKnee)); body.addLine(to: pt(pose.frontFoot))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(palmElbow)); body.addLine(to: pt(pose.palmHand))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(bladeElbow)); body.addLine(to: pt(pose.bladeHand))
+            ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+            // 绘制雁翎八卦大刀 + 紫金刀彩
+            drawCurvedBroadsword(
+                ctx: &ctx,
+                pt: pt,
+                hand: pose.bladeHand,
+                angle: pose.bladeAngle,
+                curveSign: pose.bladeCurveSign,
+                s: s,
+                gold: gold,
+                violet: violet,
+                amber: amber,
+                sashWave: sin(a * 2.0 - 0.8)
+            )
+        }
+    }
+}
+
+// MARK: - Triad Vertical/Diagonal Airplane Courier (Antigravity / Codex ⇄ Gemini)
+
+struct TriadGeminiBridgeView: View {
+    let agyActive: Bool
+    let codexActive: Bool
+    let geminiActive: Bool
+    let forcePreviewPhase: Double?
+
+    var body: some View {
+        let isFlying = (geminiActive && (agyActive || codexActive)) || (forcePreviewPhase != nil && geminiActive)
+        if isFlying {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: forcePreviewPhase != nil)) { tl in
+                let rawPhase = forcePreviewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4)
+                triadCanvas(phase: rawPhase)
+            }
+            .frame(height: 22)
+        } else {
+            HStack(spacing: 6) {
+                Rectangle().fill(Color.white.opacity(0.14)).frame(width: 28, height: 1)
+                Text(geminiActive ? "八卦刀入阵" : "三侠就绪")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(geminiActive ? Color(red: 0.78, green: 0.56, blue: 1.0) : .white.opacity(0.45))
+                Rectangle().fill(Color.white.opacity(0.14)).frame(width: 28, height: 1)
+            }
+            .frame(height: 16)
+        }
+    }
+
+    private func triadCanvas(phase: Double) -> some View {
+        let goingDown = phase < 0.5
+        let u = goingDown ? (phase * 2.0) : ((phase - 0.5) * 2.0)
+        let easeU = u * u * (3.0 - 2.0 * u)
+        let violet = Color(red: 0.76, green: 0.52, blue: 1.0)
+        let blue = Color(red: 0.42, green: 0.76, blue: 1.0)
+        let planeColor = goingDown ? blue : violet
+
+        return Canvas { ctx, sz in
+            let leftStart = CGPoint(x: sz.width * 0.24, y: 2)
+            let rightStart = CGPoint(x: sz.width * 0.76, y: 2)
+            let midBottom = CGPoint(x: sz.width * 0.50, y: sz.height - 2)
+
+            // 两侧虚线汇聚到品字底位 Gemini
+            var leftPath = Path()
+            leftPath.move(to: leftStart)
+            leftPath.addQuadCurve(to: midBottom, control: CGPoint(x: sz.width * 0.34, y: sz.height * 0.75))
+            ctx.stroke(leftPath, with: .color(blue.opacity(agyActive ? 0.55 : 0.22)), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+
+            var rightPath = Path()
+            rightPath.move(to: rightStart)
+            rightPath.addQuadCurve(to: midBottom, control: CGPoint(x: sz.width * 0.66, y: sz.height * 0.75))
+            ctx.stroke(rightPath, with: .color(Color(red: 0.24, green: 0.90, blue: 0.72).opacity(codexActive ? 0.55 : 0.22)), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+
+            // 沿左侧主协同弧线飞行的发光小飞机（Antigravity ⇄ Gemini）
+            let t = CGFloat(goingDown ? easeU : (1.0 - easeU))
+            let inv = 1.0 - t
+            let ctrl = CGPoint(x: sz.width * 0.34, y: sz.height * 0.75)
+            let px = inv * inv * leftStart.x + 2 * inv * t * ctrl.x + t * t * midBottom.x
+            let py = inv * inv * leftStart.y + 2 * inv * t * ctrl.y + t * t * midBottom.y
+            let tx = 2 * inv * (ctrl.x - leftStart.x) + 2 * t * (midBottom.x - ctrl.x)
+            let ty = 2 * inv * (ctrl.y - leftStart.y) + 2 * t * (midBottom.y - ctrl.y)
+            let ang = atan2(goingDown ? ty : -ty, goingDown ? tx : -tx)
+
+            var c = ctx
+            c.translateBy(x: px, y: py)
+            c.rotate(by: .radians(ang))
+            var plane = Path()
+            plane.move(to: CGPoint(x: 6, y: 0))
+            plane.addLine(to: CGPoint(x: -4, y: -3.5))
+            plane.addLine(to: CGPoint(x: -2, y: 0))
+            plane.addLine(to: CGPoint(x: -4, y: 3.5))
+            plane.closeSubpath()
+            c.fill(plane, with: .color(planeColor))
+        }
+    }
+}
+
 // MARK: - Animated Paper Airplane Bridge (AGY ⇄ Codex)
 
 struct CollabFlowBridgeView: View {
@@ -1759,10 +2300,73 @@ struct LiveCollabCardView: View {
                 )
             }
 
+            let showGeminiArena = act.geminiRunning || act.geminiViaBridge || vm.forceShowGemini
+            let demoBlade = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"]
+            let bladeMoveLabel = demoBlade ?? act.geminiActionLabel ?? "缠头裹脑"
+            let geminiAccent = Color(red: 0.76, green: 0.50, blue: 1.0)
+
+            if showGeminiArena {
+                VStack(spacing: 4) {
+                    TriadGeminiBridgeView(
+                        agyActive: act.agyRunning,
+                        codexActive: act.codexRunning,
+                        geminiActive: act.geminiRunning,
+                        forcePreviewPhase: previewPhase
+                    )
+
+                    HStack {
+                        Spacer(minLength: 0)
+                        geminiFighterCard(
+                            subtitle: act.geminiRunning ? "八卦刀 · \(bladeMoveLabel)" : "按刀待命",
+                            active: act.geminiRunning,
+                            moveName: bladeMoveLabel,
+                            accent: geminiAccent
+                        )
+                        .frame(width: 186)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+            } else if act.geminiInstalled {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(geminiAccent.opacity(0.55))
+                        .frame(width: 6, height: 6)
+                    Text("Gemini · 按刀待命")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white.opacity(0.68))
+                    Spacer()
+                    Button(action: { vm.toggleGeminiArena() }) {
+                        Text("入阵演练")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(geminiAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(geminiAccent.opacity(0.18)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.04))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        )
+                )
+            }
+
             if act.codexRunning, let summary = act.codexTaskSummary, !summary.isEmpty {
                 Text("⚡ 正在交接：\(summary)")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(Color(red: 0.80, green: 0.68, blue: 1.0))
+                    .lineLimit(1)
+            } else if act.geminiRunning, let summary = act.geminiTaskSummary, !summary.isEmpty {
+                Text("⚡ Gemini 协同：\(summary)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(red: 0.82, green: 0.66, blue: 1.0))
                     .lineLimit(1)
             } else if let handoff = act.lastHandoff, !handoff.isEmpty {
                 Text("最近协同：\(handoff)")
@@ -1777,24 +2381,25 @@ struct LiveCollabCardView: View {
                     collabStepRow(
                         num: "1",
                         color: Color(red: 0.34, green: 0.72, blue: 1.0),
-                        title: "Antigravity 主控台",
-                        detail: "架构拆解 · 视觉/浏览器验收 · 多模态与跨应用"
+                        title: "Antigravity · 六合大枪",
+                        detail: "架构拆解 · 视觉/浏览器验收 · 多模态主控编排"
                     )
                     collabStepRow(
                         num: "2",
-                        color: Color(red: 0.68, green: 0.50, blue: 1.0),
-                        title: "MCP 桥接派单",
-                        detail: "调用 codex_exec / worktree 隔离 / codex_review"
+                        color: Color(red: 0.22, green: 0.86, blue: 0.60),
+                        title: "Codex · 太极剑",
+                        detail: "MCP 桥接派单 · Worktree 隔离编码 · 独立代码审查"
                     )
                     collabStepRow(
                         num: "3",
-                        color: Color(red: 0.22, green: 0.86, blue: 0.60),
-                        title: "共享 AGENTS.md 验收",
-                        detail: "统一项目规范，Codex 结果回传 Antigravity 交付"
+                        color: Color(red: 0.76, green: 0.50, blue: 1.0),
+                        title: "Gemini · 八卦刀（丝滑入场）",
+                        detail: "原生桌面端实时感知 + 深度研究/多模态协同出刀"
                     )
                 }
             }
         }
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: act.geminiRunning || act.geminiViaBridge || vm.forceShowGemini)
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1808,11 +2413,58 @@ struct LiveCollabCardView: View {
 
     private func statusHeadline(_ act: LiveActivitySnapshot) -> String {
         switch act.mode {
-        case .collaborating: return "双 AI 协同中 (Antigravity ⇄ Codex)"
+        case .collaborating:
+            if act.agyRunning && act.codexRunning && act.geminiRunning {
+                return "三侠协同中 (枪·剑·刀齐出)"
+            }
+            if act.geminiRunning && !act.codexRunning {
+                return "双 AI 协同中 (Antigravity ⇄ Gemini)"
+            }
+            return "双 AI 协同中 (Antigravity ⇄ Codex)"
         case .antigravityBusy: return "工作中：Antigravity (\(act.agyModelShort ?? "运行中"))"
         case .codexBusy: return "工作中：OpenAI Codex"
-        case .idle: return act.mcpConfigured ? "实时状态：待命 · MCP 协同就绪" : "实时状态：待命中"
+        case .geminiBusy: return "工作中：Gemini (八卦刀)"
+        case .idle: return act.mcpConfigured ? "实时状态：待命 · 三侠协同就绪" : "实时状态：待命中"
         }
+    }
+
+    private func geminiFighterCard(subtitle: String, active: Bool, moveName: String?, accent: Color) -> some View {
+        VStack(spacing: 4) {
+            BladeFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(active ? accent : Color.white.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                Text("Gemini")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(active ? 1.0 : 0.85))
+                    .lineLimit(1)
+                if !active && vm.forceShowGemini {
+                    Button(action: { vm.toggleGeminiArena() }) {
+                        Text("收起")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(subtitle)
+                .font(.system(size: 11, weight: active ? .semibold : .regular))
+                .foregroundColor(active ? accent : .white.opacity(0.65))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(active ? accent.opacity(0.17) : Color.white.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(active ? accent.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1)
+                )
+        )
+        .zIndex(12)
     }
 
     private func aiFighterCard(title: String, subtitle: String, active: Bool, moveName: String?, accent: Color, isSpear: Bool) -> some View {
@@ -1980,20 +2632,32 @@ struct QuotaDashboardView: View {
                 if vm.activity.mode == .collaborating {
                     HStack(spacing: 4) {
                         SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: previewPhase != nil)) { tl in
-                            let p = previewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0)
-                            let goRight = p < 0.5
-                            let u = goRight ? p * 2.0 : (p - 0.5) * 2.0
-                            let xOff = CGFloat((goRight ? (u - 0.5) : (0.5 - u)) * 10.0)
-                            let rot = goRight ? 45.0 : -135.0
-                            Image(systemName: "paperplane.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(goRight ? Color(red: 0.55, green: 0.78, blue: 1.0) : Color(red: 0.24, green: 0.92, blue: 0.72))
-                                .rotationEffect(.degrees(rot))
-                                .offset(x: xOff, y: goRight ? -1 : 1)
-                                .frame(width: 24)
+                        if vm.activity.geminiRunning && vm.activity.codexRunning {
+                            BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                            SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                        } else {
+                            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: previewPhase != nil)) { tl in
+                                let p = previewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0)
+                                let goRight = p < 0.5
+                                let u = goRight ? p * 2.0 : (p - 0.5) * 2.0
+                                let xOff = CGFloat((goRight ? (u - 0.5) : (0.5 - u)) * 10.0)
+                                let rot = goRight ? 45.0 : -135.0
+                                let returnColor = vm.activity.geminiRunning
+                                    ? Color(red: 0.76, green: 0.50, blue: 1.0)
+                                    : Color(red: 0.24, green: 0.92, blue: 0.72)
+                                Image(systemName: "paperplane.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(goRight ? Color(red: 0.55, green: 0.78, blue: 1.0) : returnColor)
+                                    .rotationEffect(.degrees(rot))
+                                    .offset(x: xOff, y: goRight ? -1 : 1)
+                                    .frame(width: 24)
+                            }
+                            if vm.activity.geminiRunning && !vm.activity.codexRunning {
+                                BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                            } else {
+                                SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                            }
                         }
-                        SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     }
                     .fixedSize()
                 } else if vm.activity.mode == .antigravityBusy {
@@ -2005,6 +2669,12 @@ struct QuotaDashboardView: View {
                 } else if vm.activity.mode == .codexBusy {
                     SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
                     Text("Codex")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(vm.activity.badgeColor)
+                        .fixedSize()
+                } else if vm.activity.mode == .geminiBusy {
+                    BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    Text("Gemini")
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
                         .fixedSize()
