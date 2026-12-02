@@ -48,7 +48,17 @@ enum CollabMode: Equatable {
     case antigravityBusy
     case codexBusy
     case geminiBusy
+    case deepseekBusy
     case idle
+}
+
+struct CollabChatMessage: Identifiable, Equatable {
+    let id: String
+    let from: String       // "Antigravity" | "Codex" | "Gemini" | "DeepSeek"
+    let to: String         // target AI or "全员"
+    let move: String       // 招式名
+    let text: String       // 交流内容
+    let timeText: String   // HH:mm:ss
 }
 
 struct LiveActivitySnapshot {
@@ -69,8 +79,15 @@ struct LiveActivitySnapshot {
     let geminiViaBridge: Bool
     let geminiActionLabel: String?
     let geminiTaskSummary: String?
+    let deepseekInstalled: Bool
+    let deepseekRunning: Bool
+    let deepseekViaMCP: Bool
+    let deepseekActionLabel: String?
+    let deepseekTaskSummary: String?
+    let deepseekMcpConfigured: Bool
     let mcpConfigured: Bool
     let lastHandoff: String?
+    let chatMessages: [CollabChatMessage]
 
     static let initial = LiveActivitySnapshot(
         mode: .idle,
@@ -90,18 +107,27 @@ struct LiveActivitySnapshot {
         geminiViaBridge: false,
         geminiActionLabel: nil,
         geminiTaskSummary: nil,
+        deepseekInstalled: false,
+        deepseekRunning: false,
+        deepseekViaMCP: false,
+        deepseekActionLabel: nil,
+        deepseekTaskSummary: nil,
+        deepseekMcpConfigured: false,
         mcpConfigured: false,
-        lastHandoff: nil
+        lastHandoff: nil,
+        chatMessages: []
     )
 
     var activeCount: Int {
-        (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0)
+        (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0) + (deepseekRunning ? 1 : 0)
     }
 
     var compactBadgeText: String {
         switch mode {
         case .collaborating:
-            if agyRunning && codexRunning && geminiRunning { return "三侠协同" }
+            if activeCount >= 4 { return "四侠齐出" }
+            if activeCount == 3 { return "三侠协同" }
+            if deepseekRunning { return "AGY⇄DeepSeek" }
             if geminiRunning && !codexRunning { return "AGY⇄Gemini" }
             return "AGY⇄Codex"
         case .antigravityBusy:
@@ -111,8 +137,10 @@ struct LiveActivitySnapshot {
             return "Codex 工作中"
         case .geminiBusy:
             return "Gemini 工作中"
+        case .deepseekBusy:
+            return "DeepSeek 工作中"
         case .idle:
-            return "待命"
+            return "四侠待命"
         }
     }
 
@@ -126,6 +154,8 @@ struct LiveActivitySnapshot {
             return Color(red: 0.20, green: 0.88, blue: 0.68)
         case .geminiBusy:
             return Color(red: 0.76, green: 0.48, blue: 1.0)
+        case .deepseekBusy:
+            return Color(red: 0.36, green: 0.64, blue: 1.0)
         case .idle:
             return Color(red: 0.24, green: 0.86, blue: 0.58)
         }
@@ -256,11 +286,12 @@ enum AntigravityLocalClient {
 
         let mcpConfigPath = home.appendingPathComponent(".gemini/config/mcp_config.json")
         var mcpConfigured = false
+        var deepseekMcpConfigured = false
         if let d = try? Data(contentsOf: mcpConfigPath),
            let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-           let servers = j["mcpServers"] as? [String: Any],
-           servers["codex"] != nil {
-            mcpConfigured = true
+           let servers = j["mcpServers"] as? [String: Any] {
+            mcpConfigured = servers["codex"] != nil
+            deepseekMcpConfigured = servers["deepseek"] != nil
         }
 
         let bridgeStatePath = home.appendingPathComponent(".gemini/config/mcp-servers/codex-bridge/live_state.json")
@@ -316,8 +347,9 @@ enum AntigravityLocalClient {
             }
         }
 
-        let geminiAppState = inspectNativeGeminiApp()
-        let demoGeminiActive = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_GEMINI_ACTIVE"] == "1"
+        let geminiAppState = inspectNativeApp(bundleId: "com.google.GeminiMacOS", appPath: "/Applications/Gemini.app")
+        let demoQuad = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_QUAD_CHAT"] == "1"
+        let demoGeminiActive = (ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_GEMINI_ACTIVE"] == "1") || demoQuad
         let geminiInstalled = geminiAppState.installed || geminiViaBridge || demoGeminiActive
         let geminiFrontmost = geminiAppState.frontmost
         let geminiRunning = geminiViaBridge || geminiAppState.active || demoGeminiActive
@@ -332,6 +364,46 @@ enum AntigravityLocalClient {
                 geminiActionLabel = "转身截刀"
             } else {
                 geminiActionLabel = "星月双斩"
+            }
+        }
+
+        // 检测 DeepSeek（deepseek-mcp-bridge 遥测 + 本机 DeepSeek Harness.app 原生客户端）
+        let deepseekBridgePath = home.appendingPathComponent(".gemini/config/mcp-servers/deepseek-bridge/live_state.json")
+        var deepseekViaMCP = false
+        var deepseekActionLabel: String? = nil
+        var deepseekTaskSummary: String? = nil
+        if let d = try? Data(contentsOf: deepseekBridgePath),
+           let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            if lastHandoff == nil, let lh = j["lastHandoff"] as? String {
+                lastHandoff = lh
+            }
+            let active = (j["active"] as? Bool) ?? false
+            let pidNum = (j["pid"] as? Int) ?? 0
+            let startedMs = (j["startedAtMs"] as? Double) ?? 0
+            let ageSec = (Date().timeIntervalSince1970 * 1000.0 - startedMs) / 1000.0
+            let alive = pidNum > 0 && kill(Int32(pidNum), 0) == 0
+            if active && alive && ageSec < 660 {
+                deepseekViaMCP = true
+                deepseekActionLabel = (j["actionLabel"] as? String) ?? "星陨破阵"
+                deepseekTaskSummary = j["taskSummary"] as? String
+            }
+        }
+
+        let dsAppState = inspectNativeApp(bundleId: "com.deepseek.dsh", appPath: "/Applications/DeepSeek Harness.app")
+        let demoDSActive = (ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_DEEPSEEK_ACTIVE"] == "1") || demoQuad
+        let deepseekInstalled = dsAppState.installed || deepseekViaMCP || deepseekMcpConfigured || demoDSActive
+        let deepseekRunning = deepseekViaMCP || dsAppState.active || demoDSActive
+        if deepseekRunning && deepseekActionLabel == nil {
+            if let demoMove = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_HAMMER_MOVE"], !demoMove.isEmpty {
+                deepseekActionLabel = demoMove
+            } else if dsAppState.frontmost && dsAppState.cpu >= 6.0 {
+                deepseekActionLabel = "星陨破阵"
+            } else if dsAppState.frontmost {
+                deepseekActionLabel = "流星赶月"
+            } else if dsAppState.cpu >= 10.0 {
+                deepseekActionLabel = "回马流星"
+            } else {
+                deepseekActionLabel = "双龙戏珠"
             }
         }
 
@@ -387,9 +459,9 @@ enum AntigravityLocalClient {
             }
         }
 
-        let activeTotal = (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0)
+        let activeTotal = (agyRunning ? 1 : 0) + (codexRunning ? 1 : 0) + (geminiRunning ? 1 : 0) + (deepseekRunning ? 1 : 0)
         let mode: CollabMode
-        if codexViaMCP || geminiViaBridge || activeTotal >= 2 {
+        if codexViaMCP || geminiViaBridge || deepseekViaMCP || activeTotal >= 2 {
             mode = .collaborating
         } else if agyRunning {
             mode = .antigravityBusy
@@ -397,8 +469,64 @@ enum AntigravityLocalClient {
             mode = .codexBusy
         } else if geminiRunning {
             mode = .geminiBusy
+        } else if deepseekRunning {
+            mode = .deepseekBusy
         } else {
             mode = .idle
+        }
+
+        // 读取四侠共享对话日志 + 合成当前实时对话气泡
+        var messages = loadCollabFeed(home: home)
+        if demoQuad {
+            messages = [
+                CollabChatMessage(id: "d1", from: "Antigravity", to: "DeepSeek", move: "飞枪传书", text: "架构已拆解完毕，把核心状态机边界条件交给你做一轮 R1 深度推演。", timeText: "02:44:12"),
+                CollabChatMessage(id: "d2", from: "DeepSeek", to: "Antigravity", move: "星陨破阵", text: "推演完成：发现并发刷新下 2 处竞态风险，已给出无锁队列方案，同步抄送 Codex。", timeText: "02:44:28"),
+                CollabChatMessage(id: "d3", from: "Codex", to: "Gemini", move: "太极云剑", text: "收到方案！已在独立 Worktree 完成无锁实现与单测，请 Gemini 复核交互文案与视觉层次。", timeText: "02:44:51"),
+                CollabChatMessage(id: "d4", from: "Gemini", to: "全员", move: "星月双斩", text: "视觉验收通过：四侠并列演武台与下方对话流层次清晰，可以打包交付！", timeText: "02:45:09")
+            ]
+        } else {
+            let nowStr = formatTimeHMSShort(Date())
+            if agyRunning, let title = agyTaskTitle, !title.isEmpty {
+                let target = codexRunning ? "Codex" : (deepseekRunning ? "DeepSeek" : (geminiRunning ? "Gemini" : "全员"))
+                messages.append(CollabChatMessage(
+                    id: "live-agy",
+                    from: "Antigravity",
+                    to: target,
+                    move: agyActionLabel ?? "六合中平枪",
+                    text: "正在统筹：\(title)",
+                    timeText: nowStr
+                ))
+            }
+            if codexRunning, let sum = codexTaskSummary, !sum.isEmpty {
+                messages.append(CollabChatMessage(
+                    id: "live-codex",
+                    from: "Codex",
+                    to: "Antigravity",
+                    move: codexActionLabel ?? "太极云剑",
+                    text: sum,
+                    timeText: nowStr
+                ))
+            }
+            if geminiRunning {
+                messages.append(CollabChatMessage(
+                    id: "live-gemini",
+                    from: "Gemini",
+                    to: agyRunning ? "Antigravity" : "全员",
+                    move: geminiActionLabel ?? "缠头裹脑",
+                    text: geminiTaskSummary ?? (geminiFrontmost ? "正在 Gemini 桌面端深度交互中…" : "正在后台推演多模态任务…"),
+                    timeText: nowStr
+                ))
+            }
+            if deepseekRunning {
+                messages.append(CollabChatMessage(
+                    id: "live-deepseek",
+                    from: "DeepSeek",
+                    to: agyRunning ? "Antigravity" : "全员",
+                    move: deepseekActionLabel ?? "星陨破阵",
+                    text: deepseekTaskSummary ?? "正在 DeepSeek Harness 中执行深度推理…",
+                    timeText: nowStr
+                ))
+            }
         }
 
         return LiveActivitySnapshot(
@@ -419,20 +547,55 @@ enum AntigravityLocalClient {
             geminiViaBridge: geminiViaBridge,
             geminiActionLabel: geminiActionLabel,
             geminiTaskSummary: geminiTaskSummary,
+            deepseekInstalled: deepseekInstalled,
+            deepseekRunning: deepseekRunning,
+            deepseekViaMCP: deepseekViaMCP,
+            deepseekActionLabel: deepseekActionLabel,
+            deepseekTaskSummary: deepseekTaskSummary,
+            deepseekMcpConfigured: deepseekMcpConfigured,
             mcpConfigured: mcpConfigured,
-            lastHandoff: lastHandoff
+            lastHandoff: lastHandoff,
+            chatMessages: Array(messages.suffix(18))
         )
     }
 
-    private static func inspectNativeGeminiApp() -> (installed: Bool, frontmost: Bool, active: Bool, cpu: Double) {
-        let installed = FileManager.default.fileExists(atPath: "/Applications/Gemini.app")
+    private static func formatTimeHMSShort(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: d)
+    }
+
+    private static func loadCollabFeed(home: URL) -> [CollabChatMessage] {
+        let feedPath = home.appendingPathComponent(".gemini/config/mcp-servers/collab_feed.jsonl")
+        guard let raw = try? String(contentsOf: feedPath, encoding: .utf8) else { return [] }
+        let lines = raw.split(separator: "\n").suffix(16)
+        var out: [CollabChatMessage] = []
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        for line in lines {
+            guard let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let from = obj["from"] as? String,
+                  let text = obj["text"] as? String else { continue }
+            let id = (obj["id"] as? String) ?? UUID().uuidString
+            let to = (obj["to"] as? String) ?? "全员"
+            let move = (obj["move"] as? String) ?? "协同"
+            let tsMs = (obj["ts"] as? Double) ?? (Date().timeIntervalSince1970 * 1000.0)
+            let timeStr = f.string(from: Date(timeIntervalSince1970: tsMs / 1000.0))
+            out.append(CollabChatMessage(id: id, from: from, to: to, move: move, text: text, timeText: timeStr))
+        }
+        return out
+    }
+
+    private static func inspectNativeApp(bundleId: String, appPath: String) -> (installed: Bool, frontmost: Bool, active: Bool, cpu: Double) {
+        let installed = FileManager.default.fileExists(atPath: appPath)
         let apps = NSWorkspace.shared.runningApplications.filter {
-            $0.bundleIdentifier == "com.google.GeminiMacOS"
+            $0.bundleIdentifier == bundleId
         }
         guard let app = apps.first else {
             return (installed, false, false, 0.0)
         }
-        let frontmost = (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.google.GeminiMacOS")
+        let frontmost = (NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId)
         var cpuVal = 0.0
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -789,6 +952,7 @@ final class QuotaViewModel: ObservableObject {
         case .antigravityBusy: suffix = " · AGY"
         case .codexBusy: suffix = " · Codex"
         case .geminiBusy: suffix = " · Gemini"
+        case .deepseekBusy: suffix = " · DeepSeek"
         case .idle: suffix = ""
         }
         if let g, let c { return "⚡ G:\(g)% C:\(c)%\(suffix)" }
@@ -2028,6 +2192,351 @@ struct BladeFighterView: View {
 
 // MARK: - Triad Vertical/Diagonal Airplane Courier (Antigravity / Codex ⇄ Gemini)
 
+// MARK: - DeepSeek Meteor Hammer Fighter (流星锤 · 2-Bone IK + 软链玄铁星锤)
+
+private enum MeteorHammerMove {
+    case liuxingChase    // 流星赶月：头顶高速回旋蓄离心力 -> 猛然甩出超长流星铁锤破出右框
+    case xingyunBreak    // 星陨破阵：低沉弓步沉肩甩臂，玄铁星锤如陨星直射破阵！
+    case huimaMeteor     // 回马流星：敏捷低身转身，铁链绕背甩出回马流星锤
+    case shuanglongOrb   // 双龙戏珠：体侧立圆双8字回旋舞锤，深海靛蓝星轨连绵
+
+    init(label: String?) {
+        let s = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_HAMMER_MOVE"] ?? (label ?? "")
+        if s.contains("星陨") { self = .xingyunBreak }
+        else if s.contains("回马") { self = .huimaMeteor }
+        else if s.contains("双龙") { self = .shuanglongOrb }
+        else { self = .liuxingChase }
+    }
+}
+
+struct MeteorHammerFighterView: View {
+    let active: Bool
+    let moveName: String?
+    let layoutSize: CGFloat
+    let scale: CGFloat
+    let forcePhase: Double?
+
+    var body: some View {
+        let shouldAnimate = active && (forcePhase == nil)
+        let canvasW = 216 * scale
+        let canvasH = 122 * scale
+        let move = MeteorHammerMove(label: moveName)
+        ZStack {
+            if active || forcePhase != nil {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { tl in
+                    let period: Double = (move == .xingyunBreak) ? 2.2 : 2.5
+                    let phase = forcePhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period)
+                    meteorCanvas(phase: phase, fighting: true, move: move)
+                }
+                .frame(width: canvasW, height: canvasH)
+                .allowsHitTesting(false)
+            } else {
+                meteorCanvas(phase: 0, fighting: false, move: move)
+                    .frame(width: canvasW, height: canvasH)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(width: layoutSize, height: layoutSize)
+    }
+
+    private struct HammerPose {
+        let hip: (Double, Double)
+        let torsoLean: Double
+        let backFoot: (Double, Double)
+        let frontFoot: (Double, Double)
+        let leadHand: (Double, Double)
+        let guideHand: (Double, Double)
+        let orbPos: (Double, Double)
+        let chainSag: Double
+    }
+
+    private func evalHammerPose(phase: Double, move: MeteorHammerMove) -> HammerPose {
+        let twoPi = 2.0 * .pi
+        let a = phase * twoPi
+
+        switch move {
+        case .liuxingChase:
+            // 流星赶月：头顶高速旋锤 -> 弓步甩出超长流星锤
+            let spin = phase * 4.0 * .pi
+            let whip = 0.5 + 0.5 * sin(a - 0.6)
+            let hip = (-1.5 + 5.5 * whip, 3.4 + 2.0 * whip)
+            let torsoLean = 0.08 + 0.24 * whip
+            let backFoot = (-9.5, 14.5)
+            let frontFoot = (9.0 + 2.8 * whip, 14.5)
+            let leadHand = (hip.0 + 7.5 + 3.5 * whip, hip.1 - 9.0 + 2.5 * sin(spin))
+            let guideHand = (hip.0 - 6.5, hip.1 - 7.0)
+            let radius = 34.0 + 28.0 * whip
+            let orbAngle = -0.55 + 0.65 * sin(a) - 0.35 * cos(spin * 0.5)
+            let orbPos = (leadHand.0 + cos(orbAngle) * radius, leadHand.1 + sin(orbAngle) * radius * 0.65)
+            return HammerPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, leadHand: leadHand, guideHand: guideHand, orbPos: orbPos, chainSag: 3.5 * (1.0 - whip))
+
+        case .xingyunBreak:
+            // 星陨破阵：0..0.34 旋锤蓄势 -> 0.34..0.76 弓步猛力甩出流星铁锤直射破框 -> 0.76..1.0 收链
+            let p: Double
+            if phase < 0.34 {
+                p = 0.12 * sin((phase / 0.34) * .pi)
+            } else if phase < 0.76 {
+                let u = (phase - 0.34) / 0.42
+                p = 1.0 - pow(1.0 - min(1.0, u * 1.55), 3.0)
+            } else {
+                let u = (phase - 0.76) / 0.24
+                p = 1.0 - (u * u * (3.0 - 2.0 * u))
+            }
+            let hip = (-2.8 + 8.6 * p, 3.2 + 2.6 * p)
+            let torsoLean = -0.10 + 0.40 * p
+            let backFoot = (-10.5, 14.5)
+            let frontFoot = (8.5 + 3.8 * p, 14.5)
+            let leadHand = (hip.0 + 3.0 + 8.5 * p, hip.1 - 7.8)
+            let guideHand = (hip.0 - 8.0, hip.1 - 5.5 - 3.0 * p)
+            let orbDist = 20.0 + 48.0 * p
+            let orbAng = -1.65 * (1.0 - p) - 0.12 * p
+            let orbPos = (leadHand.0 + cos(orbAng) * orbDist, leadHand.1 + sin(orbAng) * orbDist)
+            return HammerPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, leadHand: leadHand, guideHand: guideHand, orbPos: orbPos, chainSag: 4.5 * (1.0 - p))
+
+        case .huimaMeteor:
+            // 回马流星：敏捷低身拧腰，铁链绕背斜上甩出！
+            let sway = sin(a)
+            let hip = (sway * 3.5, 4.8 + 1.2 * abs(sway))
+            let torsoLean = 0.14 + 0.18 * sway
+            let backFoot = (-9.8, 14.5)
+            let frontFoot = (10.2, 14.5)
+            let leadHand = (hip.0 + 6.5 + 4.0 * cos(a), hip.1 - 8.2)
+            let guideHand = (hip.0 - 5.5, hip.1 - 9.5)
+            let orbPos = (leadHand.0 + cos(a * 2.0 - 0.8) * 44.0 + 14.0, leadHand.1 + sin(a * 2.0 - 0.8) * 24.0 - 6.0)
+            return HammerPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, leadHand: leadHand, guideHand: guideHand, orbPos: orbPos, chainSag: 2.8)
+
+        case .shuanglongOrb:
+            // 双龙戏珠：体侧立圆 ∞ 字舞锤
+            let hip = (sin(a) * 3.0, 3.8 + 1.0 * cos(a * 2.0))
+            let torsoLean = 0.10 * sin(a)
+            let backFoot = (-9.0, 14.5)
+            let frontFoot = (9.5, 14.5)
+            let leadHand = (hip.0 + 7.5 + cos(a) * 3.2, hip.1 - 7.5 + sin(a) * 2.5)
+            let guideHand = (hip.0 - 7.0 - cos(a) * 3.0, hip.1 - 7.0 - sin(a) * 2.5)
+            let orbPos = (leadHand.0 + 26.0 + cos(a * 2.0) * 26.0, leadHand.1 - 4.0 + sin(a * 2.0) * 22.0)
+            return HammerPose(hip: hip, torsoLean: torsoLean, backFoot: backFoot, frontFoot: frontFoot, leadHand: leadHand, guideHand: guideHand, orbPos: orbPos, chainSag: 2.2)
+        }
+    }
+
+    private func meteorCanvas(phase: Double, fighting: Bool, move: MeteorHammerMove) -> some View {
+        Canvas { ctx, sz in
+            let s = scale
+            let cx = sz.width * 0.42
+            let cy = sz.height * 0.58
+            func pt(_ p: (Double, Double)) -> CGPoint {
+                CGPoint(x: cx + p.0 * s, y: cy + p.1 * s)
+            }
+
+            let bodyColor = fighting ? Color.white : Color.white.opacity(0.68)
+            let deepBlue = Color(red: 0.34, green: 0.64, blue: 1.0)
+            let iceCyan = Color(red: 0.62, green: 0.90, blue: 1.0)
+            let crimson = Color(red: 0.98, green: 0.30, blue: 0.40)
+            let lw = max(1.6, 2.0 * s)
+
+            if !fighting {
+                // 待命：垂锤待命（双手虚握软链，玄铁流星锤轻垂身侧）
+                let hip = (0.0, 2.8)
+                let shoulder = (0.0, -6.8)
+                let head = (0.0, -12.6)
+                let backFoot = (-4.8, 14.5)
+                let frontFoot = (4.8, 14.5)
+                let backKnee = solveIK2D(root: hip, target: backFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let frontKnee = solveIK2D(root: hip, target: frontFoot, l1: 7.4, l2: 7.4, bendSign: -1.0)
+                let leadHand = (7.2, -1.5)
+                let guideHand = (-6.2, -0.5)
+                let leadElbow = solveIK2D(root: shoulder, target: leadHand, l1: 6.2, l2: 6.2, bendSign: 1.0)
+                let guideElbow = solveIK2D(root: shoulder, target: guideHand, l1: 6.2, l2: 6.2, bendSign: -1.0)
+
+                ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.3 * s, y: pt(head).y - 3.3 * s, width: 6.6 * s, height: 6.6 * s)), with: .color(bodyColor), lineWidth: lw)
+                var stick = Path()
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(hip))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(backKnee)); stick.addLine(to: pt(backFoot))
+                stick.move(to: pt(hip)); stick.addLine(to: pt(frontKnee)); stick.addLine(to: pt(frontFoot))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(leadElbow)); stick.addLine(to: pt(leadHand))
+                stick.move(to: pt(shoulder)); stick.addLine(to: pt(guideElbow)); stick.addLine(to: pt(guideHand))
+                ctx.stroke(stick, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+                // 垂落的软链与玄铁锤头
+                let orb = (13.0, 11.5)
+                var chain = Path()
+                chain.move(to: pt(guideHand))
+                chain.addQuadCurve(to: pt(leadHand), control: pt((0.5, 4.5)))
+                chain.addQuadCurve(to: pt(orb), control: pt((11.5, 5.5)))
+                ctx.stroke(chain, with: .color(iceCyan.opacity(0.75)), style: StrokeStyle(lineWidth: 1.4 * s, dash: [2.4, 2.0]))
+                ctx.fill(Path(ellipseIn: CGRect(x: pt(orb).x - 4.0 * s, y: pt(orb).y - 4.0 * s, width: 8.0 * s, height: 8.0 * s)), with: .color(iceCyan))
+                return
+            }
+
+            let pose = evalHammerPose(phase: phase, move: move)
+            let torsoLen = 9.6
+            let shoulder = (pose.hip.0 + sin(pose.torsoLean) * torsoLen, pose.hip.1 - cos(pose.torsoLean) * torsoLen)
+            let head = (shoulder.0 + sin(pose.torsoLean * 0.65) * 5.4, shoulder.1 - cos(pose.torsoLean * 0.65) * 5.4)
+
+            let backKnee = solveIK2D(root: pose.hip, target: pose.backFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let frontKnee = solveIK2D(root: pose.hip, target: pose.frontFoot, l1: 7.5, l2: 7.5, bendSign: -1.0)
+            let leadElbow = solveIK2D(root: shoulder, target: pose.leadHand, l1: 6.5, l2: 6.5, bendSign: 1.0)
+            let guideElbow = solveIK2D(root: shoulder, target: pose.guideHand, l1: 6.4, l2: 6.4, bendSign: -1.0)
+
+            let a = phase * 2.0 * .pi
+
+            // 飘逸深海靛蓝武者发带
+            var ribbon = Path()
+            ribbon.move(to: pt((head.0 - 2.8, head.1 - 0.5)))
+            ribbon.addQuadCurve(
+                to: pt((head.0 - 14.5 - pose.torsoLean * 6.0, head.1 + 2.5 + sin(a * 2.0) * 2.8)),
+                control: pt((head.0 - 8.5, head.1 - 3.5 - cos(a * 2.0) * 2.2))
+            )
+            ctx.stroke(ribbon, with: .color(deepBlue), style: StrokeStyle(lineWidth: 1.6 * s, lineCap: .round))
+
+            // 流星铁锤星轨拖尾（深海靛蓝 + 冰银流光！）
+            var meteorTrail = Path()
+            for step in 0...14 {
+                let bp = (phase - Double(step) * 0.025 + 1.0).truncatingRemainder(dividingBy: 1.0)
+                let pp = evalHammerPose(phase: bp, move: move)
+                if step == 0 { meteorTrail.move(to: pt(pp.orbPos)) }
+                else { meteorTrail.addLine(to: pt(pp.orbPos)) }
+            }
+            ctx.stroke(
+                meteorTrail,
+                with: .linearGradient(
+                    Gradient(colors: [iceCyan.opacity(0.95), deepBlue.opacity(0.70), deepBlue.opacity(0.0)]),
+                    startPoint: pt(pose.orbPos),
+                    endPoint: pt(pose.leadHand)
+                ),
+                style: StrokeStyle(lineWidth: 3.0 * s, lineCap: .round, lineJoin: .round)
+            )
+
+            // 头部 + 躯干 + 2-Bone IK 双腿双臂
+            ctx.stroke(Path(ellipseIn: CGRect(x: pt(head).x - 3.2 * s, y: pt(head).y - 3.2 * s, width: 6.4 * s, height: 6.4 * s)), with: .color(bodyColor), lineWidth: lw)
+            var body = Path()
+            body.move(to: pt(shoulder)); body.addLine(to: pt(pose.hip))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(backKnee)); body.addLine(to: pt(pose.backFoot))
+            body.move(to: pt(pose.hip)); body.addLine(to: pt(frontKnee)); body.addLine(to: pt(pose.frontFoot))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(guideElbow)); body.addLine(to: pt(pose.guideHand))
+            body.move(to: pt(shoulder)); body.addLine(to: pt(leadElbow)); body.addLine(to: pt(pose.leadHand))
+            ctx.stroke(body, with: .color(bodyColor), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+            // 玄铁软链（从辅手经主手连至流星锤头，带真实弧度与链节纹理）
+            let midChain = ((pose.leadHand.0 + pose.orbPos.0) * 0.5, (pose.leadHand.1 + pose.orbPos.1) * 0.5 + pose.chainSag)
+            var backChain = Path()
+            backChain.move(to: pt(pose.guideHand))
+            backChain.addQuadCurve(to: pt(pose.leadHand), control: pt(((pose.guideHand.0 + pose.leadHand.0) * 0.5, (pose.guideHand.1 + pose.leadHand.1) * 0.5 + 3.5)))
+            ctx.stroke(backChain, with: .color(iceCyan.opacity(0.75)), style: StrokeStyle(lineWidth: 1.5 * s, dash: [2.6, 2.0]))
+
+            var mainChain = Path()
+            mainChain.move(to: pt(pose.leadHand))
+            mainChain.addQuadCurve(to: pt(pose.orbPos), control: pt(midChain))
+            ctx.stroke(mainChain, with: .color(iceCyan.opacity(0.92)), style: StrokeStyle(lineWidth: 1.7 * s, dash: [3.2, 2.2]))
+
+            // 流星锤头红靛锤彩（系于锤颈向后猎猎飘飞）
+            let cdx = pose.orbPos.0 - pose.leadHand.0
+            let cdy = pose.orbPos.1 - pose.leadHand.1
+            let clen = max(0.1, hypot(cdx, cdy))
+            let ux = cdx / clen, uy = cdy / clen
+            var tassel = Path()
+            tassel.move(to: pt((pose.orbPos.0 - ux * 4.2, pose.orbPos.1 - uy * 4.2)))
+            tassel.addQuadCurve(
+                to: pt((pose.orbPos.0 - ux * 16.0, pose.orbPos.1 - uy * 16.0 + 4.5 + sin(a * 4.0) * 2.5)),
+                control: pt((pose.orbPos.0 - ux * 9.5, pose.orbPos.1 - uy * 9.5 - 2.5))
+            )
+            ctx.stroke(tassel, with: .color(crimson.opacity(0.92)), style: StrokeStyle(lineWidth: 1.7 * s, lineCap: .round))
+
+            // 玄铁流星锤头（带发光内核与星芒尖刺）
+            let orbCenter = pt(pose.orbPos)
+            let orbR = 4.6 * s
+            ctx.fill(Path(ellipseIn: CGRect(x: orbCenter.x - orbR * 1.45, y: orbCenter.y - orbR * 1.45, width: orbR * 2.9, height: orbR * 2.9)), with: .color(deepBlue.opacity(0.32)))
+            ctx.fill(Path(ellipseIn: CGRect(x: orbCenter.x - orbR, y: orbCenter.y - orbR, width: orbR * 2.0, height: orbR * 2.0)), with: .color(.white))
+            ctx.stroke(Path(ellipseIn: CGRect(x: orbCenter.x - orbR, y: orbCenter.y - orbR, width: orbR * 2.0, height: orbR * 2.0)), with: .color(deepBlue), lineWidth: 1.4 * s)
+            // 四向流星芒刺
+            for sp in 0..<4 {
+                let sa = Double(sp) * (.pi * 0.5) + phase * 4.0 * .pi
+                var spike = Path()
+                spike.move(to: CGPoint(x: orbCenter.x + cos(sa) * orbR * 0.8, y: orbCenter.y + sin(sa) * orbR * 0.8))
+                spike.addLine(to: CGPoint(x: orbCenter.x + cos(sa) * orbR * 1.65, y: orbCenter.y + sin(sa) * orbR * 1.65))
+                ctx.stroke(spike, with: .color(iceCyan), style: StrokeStyle(lineWidth: 1.3 * s, lineCap: .round))
+            }
+        }
+    }
+}
+
+// MARK: - Quad Cross-Column Paper Airplane Courier Rail (四侠跨列流光传信轨)
+
+struct QuadCourierRailView: View {
+    let fromIndex: Int      // 0: AGY, 1: Codex, 2: Gemini, 3: DeepSeek
+    let toIndex: Int
+    let isFlying: Bool
+    let accentColor: Color
+    let label: String
+    let forcePreviewPhase: Double?
+
+    var body: some View {
+        if isFlying {
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: forcePreviewPhase != nil)) { tl in
+                let raw = forcePreviewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2) / 2.2)
+                railCanvas(phase: raw)
+            }
+            .frame(height: 24)
+        } else {
+            HStack(spacing: 6) {
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+                Text(label)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.55))
+                    .fixedSize()
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+            }
+            .frame(height: 18)
+        }
+    }
+
+    private func railCanvas(phase: Double) -> some View {
+        let u = phase * phase * (3.0 - 2.0 * phase)
+        return Canvas { ctx, sz in
+            func colX(_ idx: Int) -> CGFloat {
+                let clamped = max(0, min(3, idx))
+                return sz.width * (CGFloat(clamped) * 0.25 + 0.125)
+            }
+            let x0 = colX(fromIndex)
+            let x1 = colX(toIndex == fromIndex ? ((fromIndex + 1) % 4) : toIndex)
+            let yBase = sz.height - 4
+            let ctrl = CGPoint(x: (x0 + x1) * 0.5, y: 2)
+
+            // 跨列弧形虚线轨
+            var arc = Path()
+            arc.move(to: CGPoint(x: x0, y: yBase))
+            arc.addQuadCurve(to: CGPoint(x: x1, y: yBase), control: ctrl)
+            ctx.stroke(arc, with: .color(accentColor.opacity(0.45)), style: StrokeStyle(lineWidth: 1.3, dash: [3.5, 3.0]))
+
+            // 四侠节点圆点
+            for i in 0..<4 {
+                let cx = colX(i)
+                let highlight = (i == fromIndex || i == toIndex)
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - 2.5, y: yBase - 2.5, width: 5, height: 5)), with: .color(highlight ? accentColor : Color.white.opacity(0.22)))
+            }
+
+            // 沿弧线飞行的发光纸飞机
+            let t = CGFloat(u)
+            let inv = 1.0 - t
+            let px = inv * inv * x0 + 2 * inv * t * ctrl.x + t * t * x1
+            let py = inv * inv * yBase + 2 * inv * t * ctrl.y + t * t * yBase
+            let tx = 2 * inv * (ctrl.x - x0) + 2 * t * (x1 - ctrl.x)
+            let ty = 2 * inv * (ctrl.y - yBase) + 2 * t * (yBase - ctrl.y)
+            let ang = atan2(ty, tx)
+
+            var c = ctx
+            c.translateBy(x: px, y: py)
+            c.rotate(by: .radians(ang))
+            var plane = Path()
+            plane.move(to: CGPoint(x: 7.0, y: 0))
+            plane.addLine(to: CGPoint(x: -4.5, y: -4.0))
+            plane.addLine(to: CGPoint(x: -2.2, y: 0))
+            plane.addLine(to: CGPoint(x: -4.5, y: 4.0))
+            plane.closeSubpath()
+            c.fill(plane, with: .color(accentColor))
+        }
+    }
+}
+
 struct TriadGeminiBridgeView: View {
     let agyActive: Bool
     let codexActive: Bool
@@ -2237,269 +2746,334 @@ struct LiveCollabCardView: View {
 
     var body: some View {
         let act = vm.activity
+        let demoSpear = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SPEAR_MOVE"]
+        let demoSword = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SWORD_MOVE"]
+        let demoBlade = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"]
+        let demoHammer = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_HAMMER_MOVE"]
+
+        let spearMove = demoSpear ?? act.agyActionLabel ?? "中平长扎"
+        let swordMove = demoSword ?? act.codexActionLabel ?? "太极云剑"
+        let bladeMove = demoBlade ?? act.geminiActionLabel ?? "星月双斩"
+        let hammerMove = demoHammer ?? act.deepseekActionLabel ?? "星陨破阵"
+
+        let agyColor = Color(red: 0.36, green: 0.74, blue: 1.0)
+        let codexColor = Color(red: 0.22, green: 0.90, blue: 0.70)
+        let geminiColor = Color(red: 0.76, green: 0.50, blue: 1.0)
+        let dsColor = Color(red: 0.38, green: 0.64, blue: 1.0)
+
+        // 根据最近一条对话消息决定跨列纸飞机起止列
+        let lastMsg = act.chatMessages.last
+        let fromIdx = heroIndex(for: lastMsg?.from ?? "Antigravity")
+        let toIdx: Int = {
+            if let to = lastMsg?.to, to != "全员" { return heroIndex(for: to) }
+            if act.deepseekRunning { return 3 }
+            if act.geminiRunning { return 2 }
+            return 1
+        }()
+        let railFlying = (act.mode == .collaborating) || (previewPhase != nil)
+
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(act.badgeColor)
-                    .frame(width: 8, height: 8)
-                Text(statusHeadline(act))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Button(action: { vm.toggleCollabGuide() }) {
-                    HStack(spacing: 4) {
-                        Text(vm.showCollabGuide ? "收起" : "协作流程")
-                        Image(systemName: vm.showCollabGuide ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(red: 0.62, green: 0.84, blue: 1.0))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color(red: 0.26, green: 0.58, blue: 1.0).opacity(0.24)))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 6) {
-                let demoSpear = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SPEAR_MOVE"]
-                let spearMoveLabel = demoSpear ?? act.agyActionLabel ?? "中平长扎"
-                aiFighterCard(
-                    title: "Antigravity",
-                    subtitle: act.agyRunning
-                        ? "\(act.agyModelShort ?? "六合枪") · \(spearMoveLabel)"
-                        : "持枪待命",
-                    active: act.agyRunning,
-                    moveName: spearMoveLabel,
-                    accent: Color(red: 0.36, green: 0.74, blue: 1.0),
-                    isSpear: true
-                )
-
-                CollabFlowBridgeView(
-                    mode: act.mode,
-                    codexViaMCP: act.codexViaMCP,
-                    mcpConfigured: act.mcpConfigured,
-                    forcePreviewPhase: previewPhase
-                )
-
-                let demoSword = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_SWORD_MOVE"]
-                let swordMoveLabel = demoSword ?? act.codexActionLabel ?? "太极云剑"
-                aiFighterCard(
-                    title: "Codex",
-                    subtitle: act.codexRunning
-                        ? "\(swordMoveLabel)\(act.codexWorktree ? " · 抄水" : "")"
-                        : (act.mcpConfigured ? "负剑待命" : "未接入 MCP"),
-                    active: act.codexRunning,
-                    moveName: swordMoveLabel,
-                    accent: Color(red: 0.22, green: 0.90, blue: 0.70),
-                    isSpear: false
-                )
-            }
-
-            let showGeminiArena = act.geminiRunning || act.geminiViaBridge || vm.forceShowGemini
-            let demoBlade = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"]
-            let bladeMoveLabel = demoBlade ?? act.geminiActionLabel ?? "缠头裹脑"
-            let geminiAccent = Color(red: 0.76, green: 0.50, blue: 1.0)
-
-            if showGeminiArena {
-                VStack(spacing: 4) {
-                    TriadGeminiBridgeView(
-                        agyActive: act.agyRunning,
-                        codexActive: act.codexRunning,
-                        geminiActive: act.geminiRunning,
-                        forcePreviewPhase: previewPhase
-                    )
-
-                    HStack {
-                        Spacer(minLength: 0)
-                        geminiFighterCard(
-                            subtitle: act.geminiRunning ? "八卦刀 · \(bladeMoveLabel)" : "按刀待命",
-                            active: act.geminiRunning,
-                            moveName: bladeMoveLabel,
-                            accent: geminiAccent
-                        )
-                        .frame(width: 186)
-                        Spacer(minLength: 0)
-                    }
-                }
-                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
-            } else if act.geminiInstalled {
-                HStack(spacing: 6) {
+            // 1) 上半区：四侠并列演武台
+            VStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Circle()
-                        .fill(geminiAccent.opacity(0.55))
-                        .frame(width: 6, height: 6)
-                    Text("Gemini · 按刀待命")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.68))
-                    Spacer()
-                    Button(action: { vm.toggleGeminiArena() }) {
-                        Text("入阵演练")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(geminiAccent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(geminiAccent.opacity(0.18)))
+                        .fill(act.badgeColor)
+                        .frame(width: 8, height: 8)
+                    Text(statusHeadline(act))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button(action: { vm.toggleCollabGuide() }) {
+                        HStack(spacing: 4) {
+                            Text(vm.showCollabGuide ? "收起分工" : "四侠分工")
+                            Image(systemName: vm.showCollabGuide ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 0.62, green: 0.84, blue: 1.0))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color(red: 0.26, green: 0.58, blue: 1.0).opacity(0.24)))
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(0.04))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                        )
+
+                // 跨列流光传信轨（纸飞机在发信侠与收信侠之间精准起飞！）
+                QuadCourierRailView(
+                    fromIndex: fromIdx,
+                    toIndex: toIdx,
+                    isFlying: railFlying,
+                    accentColor: heroColor(for: lastMsg?.from ?? "Antigravity"),
+                    label: act.mode == .idle ? "四侠列阵 · 静候传书" : "实时协同中",
+                    forcePreviewPhase: previewPhase
                 )
-            }
 
-            if act.codexRunning, let summary = act.codexTaskSummary, !summary.isEmpty {
-                Text("⚡ 正在交接：\(summary)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color(red: 0.80, green: 0.68, blue: 1.0))
-                    .lineLimit(1)
-            } else if act.geminiRunning, let summary = act.geminiTaskSummary, !summary.isEmpty {
-                Text("⚡ Gemini 协同：\(summary)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(Color(red: 0.82, green: 0.66, blue: 1.0))
-                    .lineLimit(1)
-            } else if let handoff = act.lastHandoff, !handoff.isEmpty {
-                Text("最近协同：\(handoff)")
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundColor(.white.opacity(0.68))
-                    .lineLimit(1)
-            }
+                // 四位 AI 横向并列（枪 · 剑 · 刀 · 流星锤）
+                HStack(spacing: 7) {
+                    quadHeroCard(
+                        name: "AGY",
+                        weaponTag: "六合枪",
+                        subtitle: act.agyRunning ? spearMove : "持枪待命",
+                        active: act.agyRunning,
+                        accent: agyColor
+                    ) {
+                        SpearFighterView(active: act.agyRunning, moveName: spearMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                    }
 
-            if vm.showCollabGuide {
-                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-                VStack(alignment: .leading, spacing: 6) {
-                    collabStepRow(
-                        num: "1",
-                        color: Color(red: 0.34, green: 0.72, blue: 1.0),
-                        title: "Antigravity · 六合大枪",
-                        detail: "架构拆解 · 视觉/浏览器验收 · 多模态主控编排"
-                    )
-                    collabStepRow(
-                        num: "2",
-                        color: Color(red: 0.22, green: 0.86, blue: 0.60),
-                        title: "Codex · 太极剑",
-                        detail: "MCP 桥接派单 · Worktree 隔离编码 · 独立代码审查"
-                    )
-                    collabStepRow(
-                        num: "3",
-                        color: Color(red: 0.76, green: 0.50, blue: 1.0),
-                        title: "Gemini · 八卦刀（丝滑入场）",
-                        detail: "原生桌面端实时感知 + 深度研究/多模态协同出刀"
-                    )
+                    quadHeroCard(
+                        name: "Codex",
+                        weaponTag: "太极剑",
+                        subtitle: act.codexRunning ? swordMove : "负剑待命",
+                        active: act.codexRunning,
+                        accent: codexColor
+                    ) {
+                        SwordFighterView(active: act.codexRunning, moveName: swordMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                    }
+
+                    quadHeroCard(
+                        name: "Gemini",
+                        weaponTag: "八卦刀",
+                        subtitle: act.geminiRunning ? bladeMove : "按刀待命",
+                        active: act.geminiRunning,
+                        accent: geminiColor
+                    ) {
+                        BladeFighterView(active: act.geminiRunning, moveName: bladeMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                    }
+
+                    quadHeroCard(
+                        name: "DeepSeek",
+                        weaponTag: "流星锤",
+                        subtitle: act.deepseekRunning ? hammerMove : "垂锤待命",
+                        active: act.deepseekRunning,
+                        accent: dsColor
+                    ) {
+                        MeteorHammerFighterView(active: act.deepseekRunning, moveName: hammerMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                    }
+                }
+
+                if vm.showCollabGuide {
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 5) {
+                        collabStepRow(num: "枪", color: agyColor, title: "Antigravity · 主控编排", detail: "架构拆解、浏览器与视觉验收、统筹派单")
+                        collabStepRow(num: "剑", color: codexColor, title: "Codex · 核心编码", detail: "MCP 派单、Worktree 隔离开发、独立审查")
+                        collabStepRow(num: "刀", color: geminiColor, title: "Gemini · 多模态智囊", detail: "原生桌面端感知、深度研究、图文创意")
+                        collabStepRow(num: "锤", color: dsColor, title: "DeepSeek · 深度推理", detail: "R1 推理攻坚、边界推演、DeepSeek Harness 联动")
+                    }
+                    .padding(.top, 2)
                 }
             }
+            .padding(11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.065))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(act.mode == .idle ? Color.white.opacity(0.12) : act.badgeColor.opacity(0.50), lineWidth: 1)
+                    )
+            )
+
+            // 2) 下半区：四侠实时协作对话框（对话模式！）
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 0.68, green: 0.84, blue: 1.0))
+                    Text("四侠实时协作对话")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text("\(act.chatMessages.count) 条传书")
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.58))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+
+                if act.chatMessages.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("四侠正在演武台静候指令")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.75))
+                        Text("当 Antigravity、Codex、Gemini 或 DeepSeek 相互派单、审查或回传结果时，对话气泡会实时出现在这里。")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.50))
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 22)
+                    .padding(.horizontal, 12)
+                } else {
+                    let isDemoSnapshot = (previewPhase != nil)
+                    Group {
+                        if isDemoSnapshot {
+                            VStack(spacing: 8) {
+                                ForEach(act.chatMessages) { msg in
+                                    chatBubble(msg)
+                                }
+                            }
+                        } else {
+                            ScrollView(.vertical, showsIndicators: true) {
+                                VStack(spacing: 8) {
+                                    ForEach(act.chatMessages) { msg in
+                                        chatBubble(msg)
+                                    }
+                                }
+                                .padding(.trailing, 2)
+                            }
+                            .frame(maxHeight: 256)
+                        }
+                    }
+                }
+            }
+            .padding(11)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.11), lineWidth: 1)
+                    )
+            )
         }
-        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: act.geminiRunning || act.geminiViaBridge || vm.forceShowGemini)
-        .padding(12)
+    }
+
+    private func heroIndex(for name: String) -> Int {
+        let lower = name.lowercased()
+        if lower.contains("codex") { return 1 }
+        if lower.contains("gemini") { return 2 }
+        if lower.contains("deepseek") { return 3 }
+        return 0
+    }
+
+    private func heroColor(for name: String) -> Color {
+        switch heroIndex(for: name) {
+        case 1: return Color(red: 0.22, green: 0.90, blue: 0.70)
+        case 2: return Color(red: 0.76, green: 0.50, blue: 1.0)
+        case 3: return Color(red: 0.38, green: 0.64, blue: 1.0)
+        default: return Color(red: 0.36, green: 0.74, blue: 1.0)
+        }
+    }
+
+    private func heroGlyph(for name: String) -> String {
+        switch heroIndex(for: name) {
+        case 1: return "剑"
+        case 2: return "刀"
+        case 3: return "锤"
+        default: return "枪"
+        }
+    }
+
+    private func chatBubble(_ msg: CollabChatMessage) -> some View {
+        let col = heroColor(for: msg.from)
+        return HStack(alignment: .top, spacing: 8) {
+            Text(heroGlyph(for: msg.from))
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(col.opacity(0.85)))
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text(msg.from)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(col)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.45))
+                    Text(msg.to)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+
+                    Text(msg.move)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(col)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(col.opacity(0.16)))
+
+                    Spacer(minLength: 4)
+                    Text(msg.timeText)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.45))
+                }
+
+                Text(msg.text)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(.white.opacity(0.92))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.07))
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(col.opacity(0.09))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(act.mode == .idle ? Color.white.opacity(0.13) : act.badgeColor.opacity(0.55), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(col.opacity(0.28), lineWidth: 1)
                 )
         )
+    }
+
+    private func quadHeroCard<Fighter: View>(
+        name: String,
+        weaponTag: String,
+        subtitle: String,
+        active: Bool,
+        accent: Color,
+        @ViewBuilder fighter: () -> Fighter
+    ) -> some View {
+        VStack(spacing: 3) {
+            fighter()
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(active ? accent : Color.white.opacity(0.32))
+                    .frame(width: 5.5, height: 5.5)
+                Text(name)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(.white.opacity(active ? 1.0 : 0.85))
+                    .lineLimit(1)
+            }
+            Text(subtitle)
+                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .foregroundColor(active ? accent : .white.opacity(0.58))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(active ? accent.opacity(0.16) : Color.white.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(active ? accent.opacity(0.52) : Color.white.opacity(0.10), lineWidth: 1)
+                )
+        )
+        .zIndex(active ? 12 : 8)
     }
 
     private func statusHeadline(_ act: LiveActivitySnapshot) -> String {
         switch act.mode {
         case .collaborating:
-            if act.agyRunning && act.codexRunning && act.geminiRunning {
-                return "三侠协同中 (枪·剑·刀齐出)"
-            }
-            if act.geminiRunning && !act.codexRunning {
-                return "双 AI 协同中 (Antigravity ⇄ Gemini)"
-            }
-            return "双 AI 协同中 (Antigravity ⇄ Codex)"
-        case .antigravityBusy: return "工作中：Antigravity (\(act.agyModelShort ?? "运行中"))"
-        case .codexBusy: return "工作中：OpenAI Codex"
+            if act.activeCount >= 4 { return "四侠齐出 · 枪剑刀锤协同中" }
+            if act.activeCount == 3 { return "三侠协同 · 跨端联合作战中" }
+            if act.deepseekRunning { return "双 AI 协同 (Antigravity ⇄ DeepSeek)" }
+            if act.geminiRunning && !act.codexRunning { return "双 AI 协同 (Antigravity ⇄ Gemini)" }
+            return "双 AI 协同 (Antigravity ⇄ Codex)"
+        case .antigravityBusy: return "工作中：Antigravity (\(act.agyModelShort ?? "六合枪"))"
+        case .codexBusy: return "工作中：Codex (太极剑)"
         case .geminiBusy: return "工作中：Gemini (八卦刀)"
-        case .idle: return act.mcpConfigured ? "实时状态：待命 · 三侠协同就绪" : "实时状态：待命中"
+        case .deepseekBusy: return "工作中：DeepSeek (流星锤)"
+        case .idle: return "四侠演武台 · 全员待命就绪"
         }
-    }
-
-    private func geminiFighterCard(subtitle: String, active: Bool, moveName: String?, accent: Color) -> some View {
-        VStack(spacing: 4) {
-            BladeFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(active ? accent : Color.white.opacity(0.35))
-                    .frame(width: 6, height: 6)
-                Text("Gemini")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white.opacity(active ? 1.0 : 0.85))
-                    .lineLimit(1)
-                if !active && vm.forceShowGemini {
-                    Button(action: { vm.toggleGeminiArena() }) {
-                        Text("收起")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.55))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text(subtitle)
-                .font(.system(size: 11, weight: active ? .semibold : .regular))
-                .foregroundColor(active ? accent : .white.opacity(0.65))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(active ? accent.opacity(0.17) : Color.white.opacity(0.05))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(active ? accent.opacity(0.55) : Color.white.opacity(0.10), lineWidth: 1)
-                )
-        )
-        .zIndex(12)
-    }
-
-    private func aiFighterCard(title: String, subtitle: String, active: Bool, moveName: String?, accent: Color, isSpear: Bool) -> some View {
-        VStack(spacing: 4) {
-            if isSpear {
-                SpearFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
-            } else {
-                SwordFighterView(active: active, moveName: moveName, layoutSize: 44, scale: 1.05, forcePhase: previewPhase)
-            }
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(active ? accent : Color.white.opacity(0.35))
-                    .frame(width: 6, height: 6)
-                Text(title)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white.opacity(active ? 1.0 : 0.85))
-                    .lineLimit(1)
-            }
-            Text(subtitle)
-                .font(.system(size: 11, weight: active ? .semibold : .regular))
-                .foregroundColor(active ? accent : .white.opacity(0.65))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(active ? accent.opacity(0.16) : Color.white.opacity(0.05))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(active ? accent.opacity(0.50) : Color.white.opacity(0.10), lineWidth: 1)
-                )
-        )
-        .zIndex(10)
     }
 
     private func collabStepRow(num: String, color: Color, title: String, detail: String) -> some View {
@@ -2678,6 +3252,12 @@ struct QuotaDashboardView: View {
                         .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
                         .fixedSize()
+                } else if vm.activity.mode == .deepseekBusy {
+                    MeteorHammerFighterView(active: true, moveName: vm.activity.deepseekActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    Text("DeepSeek")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(vm.activity.badgeColor)
+                        .fixedSize()
                 } else {
                     Circle()
                         .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
@@ -2745,34 +3325,34 @@ struct QuotaDashboardView: View {
 
     private var expandedDashboard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Header
+            // Header（简洁清爽，去除冗长详细额度）
             HStack(spacing: 8) {
                 Circle()
                     .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
                     .frame(width: 9, height: 9)
-                Text("模型剩余额度")
+                Text("四侠协同中枢")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
 
-                Text(vm.tierName.replacingOccurrences(of: "Google AI ", with: ""))
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(Color(red: 0.56, green: 0.84, blue: 1.0))
+                Text("枪 · 剑 · 刀 · 流星锤")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(Color(red: 0.66, green: 0.86, blue: 1.0))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color(red: 0.25, green: 0.58, blue: 1.0).opacity(0.28)))
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.58, blue: 1.0).opacity(0.24)))
 
                 Spacer(minLength: 4)
 
                 HeaderIconButton(
                     systemName: vm.isLoading ? "ellipsis" : "arrow.clockwise",
-                    helpText: "立即刷新"
+                    helpText: "立即刷新状态"
                 ) {
                     vm.refresh()
                 }
 
                 HeaderIconButton(
                     systemName: "minus",
-                    helpText: "折叠为大字号迷你胶囊"
+                    helpText: "折叠为迷你胶囊"
                 ) {
                     vm.toggleCompact()
                 }
@@ -2794,129 +3374,29 @@ struct QuotaDashboardView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.16)))
             }
 
-            // Live AI Working Status & Flying Paper Airplane Collaboration Card
+            // 上：四侠并列演武台 + 下：四侠实时对话气泡框
             LiveCollabCardView(vm: vm)
 
-            // Shared Quota Pool Cards
-            if !vm.pools.isEmpty {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(vm.pools) { pool in
-                        PoolCardView(pool: pool)
-                    }
-                }
-            }
-
-            // Per-Model Section with Native Segmented Control
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Text("各模型实时余量")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.75))
-                    Spacer()
-                    HStack(spacing: 2) {
-                        Button(action: { vm.showEffectiveCap = false }) {
-                            Text("单模型 5h")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(vm.showEffectiveCap ? .white.opacity(0.62) : .white)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(vm.showEffectiveCap ? Color.clear : Color.white.opacity(0.18))
-                                )
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button(action: { vm.showEffectiveCap = true }) {
-                            Text("周池上限")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(vm.showEffectiveCap ? .white : .white.opacity(0.62))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(vm.showEffectiveCap ? Color.white.opacity(0.18) : Color.clear)
-                                )
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.white.opacity(0.07))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                            )
-                    )
-                }
-
-                VStack(spacing: 4) {
-                    ForEach(vm.models) { m in
-                        let dispFrac = vm.showEffectiveCap ? m.effectiveFraction : m.modelFraction
-                        let dispPct  = vm.showEffectiveCap ? m.effectivePercent  : m.modelPercent
-                        HStack(spacing: 9) {
-                            Circle()
-                                .fill(vendorBadgeColor(m.vendor))
-                                .frame(width: 7, height: 7)
-
-                            Text(m.name)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(.white.opacity(0.96))
-                                .lineLimit(1)
-
-                            Spacer(minLength: 6)
-
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.white.opacity(0.14))
-                                    Capsule()
-                                        .fill(quotaColor(dispFrac))
-                                        .frame(width: max(4, geo.size.width * CGFloat(max(0, min(1, dispFrac ?? 0)))))
-                                }
-                            }
-                            .frame(width: 84, height: 6)
-
-                            Text(dispPct.map { "\($0)%" } ?? "--")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundColor(quotaColor(dispFrac))
-                                .monospacedDigit()
-                                .frame(width: 42, alignment: .trailing)
-                        }
-                        .padding(.vertical, 5)
-                        .padding(.horizontal, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.white.opacity(0.055))
-                        )
-                    }
-                }
-            }
-
-            // Crisp High-Contrast Footer
-            HStack {
-                Button(action: { vm.revealEmail.toggle() }) {
-                    let displayMail = vm.revealEmail ? vm.rawEmail : vm.maskedEmail
-                    Text(displayMail.isEmpty ? "Antigravity Local Host" : displayMail)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.65))
-                        .lineLimit(1)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("点击切换邮箱脱敏/完整显示")
+            // 极简底部通道状态栏
+            HStack(spacing: 8) {
+                let act = vm.activity
+                Text("Codex \(act.mcpConfigured ? "✓" : "·")")
+                    .foregroundColor(act.mcpConfigured ? Color(red: 0.24, green: 0.88, blue: 0.68) : .white.opacity(0.45))
+                Text("Gemini \(act.geminiInstalled ? "✓" : "·")")
+                    .foregroundColor(act.geminiInstalled ? Color(red: 0.76, green: 0.54, blue: 1.0) : .white.opacity(0.45))
+                Text("DeepSeek \(act.deepseekMcpConfigured ? "✓" : "·")")
+                    .foregroundColor(act.deepseekMcpConfigured ? Color(red: 0.42, green: 0.70, blue: 1.0) : .white.opacity(0.45))
 
                 Spacer()
                 Text("更新 \(vm.updatedAt)")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.65))
+                    .foregroundColor(.white.opacity(0.60))
             }
+            .font(.system(size: 11, weight: .medium))
             .padding(.top, 2)
         }
         .padding(16)
-        .frame(width: 416)
+        .frame(width: 472)
         .background(glassSurface(cornerRadius: 18))
         .padding(.horizontal, 44)
         .padding(.top, 12)
