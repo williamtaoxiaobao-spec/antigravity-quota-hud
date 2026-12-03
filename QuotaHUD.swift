@@ -876,7 +876,7 @@ final class QuotaViewModel: ObservableObject {
         }
 
         activityTimer?.invalidate()
-        activityTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
+        activityTimer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollActivity() }
         }
     }
@@ -931,13 +931,19 @@ final class QuotaViewModel: ObservableObject {
             let live = await AntigravityLocalClient.fetchLiveActivity(aliasMap: mapCopy)
             self.isPollingActivity = false
             let modeChanged = (self.activity.mode != live.mode) || (self.activity.compactBadgeText != live.compactBadgeText)
+            let chatChanged = (self.activity.chatMessages != live.chatMessages)
             let geminiExpandedBefore = self.activity.geminiRunning || self.activity.geminiViaBridge
             let geminiExpandedAfter = live.geminiRunning || live.geminiViaBridge
             self.activity = live
+            if chatChanged || modeChanged {
+                let df = DateFormatter()
+                df.dateFormat = "HH:mm:ss"
+                self.updatedAt = df.string(from: Date())
+            }
             if modeChanged {
                 self.onStatusSummaryChanged?(self.makeMenuBarText())
             }
-            if geminiExpandedBefore != geminiExpandedAfter && !self.forceShowGemini {
+            if chatChanged || (geminiExpandedBefore != geminiExpandedAfter && !self.forceShowGemini) {
                 self.onLayoutNeeded?(true)
             }
         }
@@ -2916,15 +2922,29 @@ struct LiveCollabCardView: View {
                                 }
                             }
                         } else {
-                            ScrollView(.vertical, showsIndicators: true) {
-                                VStack(spacing: 8) {
-                                    ForEach(act.chatMessages) { msg in
-                                        chatBubble(msg)
+                            ScrollViewReader { proxy in
+                                ScrollView(.vertical, showsIndicators: true) {
+                                    VStack(spacing: 8) {
+                                        ForEach(act.chatMessages) { msg in
+                                            chatBubble(msg)
+                                                .id(msg.id)
+                                        }
+                                    }
+                                    .padding(.trailing, 2)
+                                }
+                                .frame(height: 244)
+                                .onAppear {
+                                    if let lastId = act.chatMessages.last?.id {
+                                        proxy.scrollTo(lastId, anchor: .bottom)
                                     }
                                 }
-                                .padding(.trailing, 2)
+                                .onChange(of: act.chatMessages.last?.id) { lastId in
+                                    guard let lastId else { return }
+                                    withAnimation(.easeOut(duration: 0.25)) {
+                                        proxy.scrollTo(lastId, anchor: .bottom)
+                                    }
+                                }
                             }
-                            .frame(maxHeight: 256)
                         }
                     }
                 }
