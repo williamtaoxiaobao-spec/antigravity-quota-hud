@@ -851,6 +851,9 @@ final class QuotaViewModel: ObservableObject {
     @Published var showEffectiveCap: Bool = false
     @Published var showCollabGuide: Bool = false
     @Published var forceShowGemini: Bool = false
+    @Published var commandText: String = ""
+    @Published var selectedTarget: String = "DeepSeek"
+    @Published var isSendingCommand: Bool = false
 
     var onStatusSummaryChanged: ((String) -> Void)?
     var onLayoutNeeded: ((Bool) -> Void)?
@@ -895,6 +898,166 @@ final class QuotaViewModel: ObservableObject {
     func toggleGeminiArena() {
         forceShowGemini.toggle()
         onLayoutNeeded?(true)
+    }
+
+    func sendCommand() {
+        let prompt = commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        let target = selectedTarget
+        commandText = ""
+        isSendingCommand = true
+
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        Self.appendFeedEntry(home: home, from: "你", to: target, move: "发令", text: prompt)
+        pollActivity()
+
+        Task.detached { [weak self] in
+            if target == "DeepSeek" {
+                await Self.dispatchDeepSeek(home: home, prompt: prompt)
+            } else if target == "Codex" {
+                await Self.dispatchCodex(home: home, prompt: prompt)
+            } else if target == "Gemini" {
+                await MainActor.run {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(prompt, forType: .string)
+                    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/Gemini.app"), configuration: NSWorkspace.OpenConfiguration())
+                }
+                Self.appendFeedEntry(home: home, from: "Gemini", to: "你", move: "顺水推舟", text: "已唤起 Gemini 桌面端并把指令复制到剪贴板，直接 ⌘V 即可对话。")
+            } else {
+                // 全员 / Antigravity：并行派单 DeepSeek + Codex 联合作答
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { await Self.dispatchDeepSeek(home: home, prompt: prompt) }
+                    group.addTask { await Self.dispatchCodex(home: home, prompt: prompt) }
+                }
+            }
+            await MainActor.run {
+                self?.isSendingCommand = false
+                self?.pollActivity()
+            }
+        }
+    }
+
+    nonisolated private static func appendFeedEntry(home: URL, from: String, to: String, move: String, text: String) {
+        let feedURL = home.appendingPathComponent(".gemini/config/mcp-servers/collab_feed.jsonl")
+        let clean = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clipped = clean.count > 160 ? String(clean.prefix(160)) + "…" : clean
+        let obj: [String: Any] = [
+            "id": "\(Int(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString.prefix(5))",
+            "ts": Date().timeIntervalSince1970 * 1000.0,
+            "from": from,
+            "to": to,
+            "move": move,
+            "text": clipped
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let line = String(data: data, encoding: .utf8) else { return }
+        let lineData = (line + "\n").data(using: .utf8)!
+        if FileManager.default.fileExists(atPath: feedURL.path),
+           let fh = try? FileHandle(forWritingTo: feedURL) {
+            fh.seekToEndOfFile()
+            fh.write(lineData)
+            try? fh.close()
+        } else {
+            try? lineData.write(to: feedURL)
+        }
+    }
+
+    nonisolated private static func writeBridgeState(url: URL, active: Bool, move: String, summary: String) {
+        let obj: [String: Any] = [
+            "active": active,
+            "pid": active ? Int(ProcessInfo.processInfo.processIdentifier) : 0,
+            "actionLabel": move,
+            "taskSummary": summary,
+            "startedAtMs": Date().timeIntervalSince1970 * 1000.0,
+            "lastHandoff": "\(move) · \(summary)"
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    nonisolated private static func loadDeepSeekKey(home: URL) -> String? {
+        if let envKey = ProcessInfo.processInfo.environment["DEEPSEEK_API_KEY"], !envKey.isEmpty { return envKey }
+        let envURL = home.appendingPathComponent(".gemini/config/mcp-servers/deepseek-bridge/.env")
+        guard let raw = try? String(contentsOf: envURL, encoding: .utf8) else { return nil }
+        for line in raw.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("DEEPSEEK_API_KEY=") {
+                return String(trimmed.dropFirst("DEEPSEEK_API_KEY=".count)).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func dispatchDeepSeek(home: URL, prompt: String) async {
+        let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/deepseek-bridge/live_state.json")
+        writeBridgeState(url: stateURL, active: true, move: "流星赶月", summary: prompt)
+        defer { writeBridgeState(url: stateURL, active: false, move: "流星赶月", summary: prompt) }
+
+        guard let key = loadDeepSeekKey(home: home), !key.isEmpty else {
+            appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "垂锤待命", text: "未检测到 DEEPSEEK_API_KEY，请在 deepseek-bridge/.env 中配置。")
+            return
+        }
+        guard let url = URL(string: "https://api.deepseek.com/chat/completions") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 35
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = [
+            "model": "deepseek-chat",
+            "messages": [
+                ["role": "system", "content": "你是四侠协同中枢里的 DeepSeek（流星锤），请用简洁清晰的中文直接回复用户指令（尽量控制在 120 字以内）。"],
+                ["role": "user", "content": prompt]
+            ],
+            "stream": false
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let msg = choices.first?["message"] as? [String: Any],
+               let content = msg["content"] as? String {
+                appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "流星赶月", text: content)
+            } else {
+                appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "回马流星", text: "DeepSeek 接口返回状态 \(code)，请检查余额或网络。")
+            }
+        } catch {
+            appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "回马流星", text: "请求超时或网络异常：\(error.localizedDescription)")
+        }
+    }
+
+    nonisolated private static func dispatchCodex(home: URL, prompt: String) async {
+        let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/codex-bridge/live_state.json")
+        writeBridgeState(url: stateURL, active: true, move: "太极云剑", summary: prompt)
+        defer { writeBridgeState(url: stateURL, active: false, move: "太极云剑", summary: prompt) }
+
+        let codexPath = "/Users/xiaobaotao/.local/node/bin/codex"
+        guard FileManager.default.isExecutableFile(atPath: codexPath) else {
+            appendFeedEntry(home: home, from: "Codex", to: "你", move: "负剑待命", text: "未找到本机 codex CLI。")
+            return
+        }
+        let outFile = FileManager.default.temporaryDirectory.appendingPathComponent("hud-codex-\(UUID().uuidString).txt")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: codexPath)
+        proc.arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-o", outFile.path, "请用简洁中文在 100 字内回答：\(prompt)"]
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/Users/xiaobaotao/.local/node/bin:/usr/local/bin:/usr/bin:/bin"
+        proc.environment = env
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let reply = (try? String(contentsOf: outFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            try? FileManager.default.removeItem(at: outFile)
+            appendFeedEntry(home: home, from: "Codex", to: "你", move: "太极云剑", text: (reply?.isEmpty == false) ? reply! : "Codex 已完成处理。")
+        } catch {
+            appendFeedEntry(home: home, from: "Codex", to: "你", move: "太极听劲", text: "Codex 调用失败：\(error.localizedDescription)")
+        }
     }
 
     func refresh() {
@@ -2739,16 +2902,77 @@ struct CollabFlowBridgeView: View {
     }
 }
 
-// MARK: - Live AI Activity & Collaboration Card
+// MARK: - Native First-Click Command Input Field (支持中文输入法与首次点击即输入)
+
+struct CommandInputField: NSViewRepresentable {
+    @Binding var text: String
+    var placeholder: String
+    var onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField()
+        tf.isBordered = false
+        tf.drawsBackground = false
+        tf.focusRingType = .none
+        tf.textColor = .white
+        tf.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        tf.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [
+                .foregroundColor: NSColor.white.withAlphaComponent(0.42),
+                .font: NSFont.systemFont(ofSize: 12.5, weight: .regular)
+            ]
+        )
+        tf.lineBreakMode = .byTruncatingHead
+        tf.usesSingleLineMode = true
+        tf.delegate = context.coordinator
+        return tf
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: CommandInputField
+        init(_ parent: CommandInputField) { self.parent = parent }
+
+        func controlTextDidChange(_ obj: Notification) {
+            if let tf = obj.object as? NSTextField {
+                parent.text = tf.stringValue
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                parent.onSubmit()
+                return true
+            }
+            return false
+        }
+    }
+}
+
+// MARK: - Live AI Activity & Collaboration Card (左四侠竖排 + 右实时对话 + 底输入指令栏)
 
 struct LiveCollabCardView: View {
     @ObservedObject var vm: QuotaViewModel
+    var isSnapshotMode: Bool = false
 
     private var previewPhase: Double? {
         guard let raw = ProcessInfo.processInfo.environment["QUOTA_HUD_PLANE_PHASE"],
               let v = Double(raw) else { return nil }
         return v
     }
+
+    private let targetOptions = ["DeepSeek", "Codex", "Gemini", "全员"]
 
     var body: some View {
         let act = vm.activity
@@ -2767,202 +2991,267 @@ struct LiveCollabCardView: View {
         let geminiColor = Color(red: 0.76, green: 0.50, blue: 1.0)
         let dsColor = Color(red: 0.38, green: 0.64, blue: 1.0)
 
-        // 根据最近一条对话消息决定跨列纸飞机起止列
-        let lastMsg = act.chatMessages.last
-        let fromIdx = heroIndex(for: lastMsg?.from ?? "Antigravity")
-        let toIdx: Int = {
-            if let to = lastMsg?.to, to != "全员" { return heroIndex(for: to) }
-            if act.deepseekRunning { return 3 }
-            if act.geminiRunning { return 2 }
-            return 1
-        }()
-        let railFlying = (act.mode == .collaborating) || (previewPhase != nil)
-
-        VStack(alignment: .leading, spacing: 10) {
-            // 1) 上半区：四侠并列演武台
-            VStack(spacing: 6) {
-                HStack(spacing: 7) {
-                    Circle()
-                        .fill(act.badgeColor)
-                        .frame(width: 8, height: 8)
-                    Text(statusHeadline(act))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Button(action: { vm.toggleCollabGuide() }) {
-                        HStack(spacing: 4) {
-                            Text(vm.showCollabGuide ? "收起分工" : "四侠分工")
-                            Image(systemName: vm.showCollabGuide ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 9.5, weight: .bold))
-                        }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(red: 0.62, green: 0.84, blue: 1.0))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3.5)
-                        .background(Capsule().fill(Color(red: 0.26, green: 0.58, blue: 1.0).opacity(0.24)))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // 跨列流光传信轨（纸飞机在发信侠与收信侠之间精准起飞！）
-                QuadCourierRailView(
-                    fromIndex: fromIdx,
-                    toIndex: toIdx,
-                    isFlying: railFlying,
-                    accentColor: heroColor(for: lastMsg?.from ?? "Antigravity"),
-                    label: act.mode == .idle ? "四侠列阵 · 静候传书" : "实时协同中",
-                    forcePreviewPhase: previewPhase
-                )
-
-                // 四位 AI 横向并列（枪 · 剑 · 刀 · 流星锤）
-                HStack(spacing: 7) {
-                    quadHeroCard(
+        VStack(spacing: 10) {
+            // 主体区：左侧 4 个 AI 竖排 | 右侧实时对话区
+            HStack(alignment: .top, spacing: 10) {
+                // 左侧竖排四侠列表（点击任意 AI 切换派单目标）
+                VStack(spacing: 6) {
+                    leftHeroSlot(
                         name: "AGY",
-                        weaponTag: "六合枪",
+                        targetKey: "全员",
                         subtitle: act.agyRunning ? spearMove : "持枪待命",
                         active: act.agyRunning,
+                        selected: vm.selectedTarget == "全员",
                         accent: agyColor
                     ) {
-                        SpearFighterView(active: act.agyRunning, moveName: spearMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                        SpearFighterView(active: act.agyRunning, moveName: spearMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
                     }
 
-                    quadHeroCard(
+                    leftHeroSlot(
                         name: "Codex",
-                        weaponTag: "太极剑",
+                        targetKey: "Codex",
                         subtitle: act.codexRunning ? swordMove : "负剑待命",
                         active: act.codexRunning,
+                        selected: vm.selectedTarget == "Codex",
                         accent: codexColor
                     ) {
-                        SwordFighterView(active: act.codexRunning, moveName: swordMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                        SwordFighterView(active: act.codexRunning, moveName: swordMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
                     }
 
-                    quadHeroCard(
+                    leftHeroSlot(
                         name: "Gemini",
-                        weaponTag: "八卦刀",
+                        targetKey: "Gemini",
                         subtitle: act.geminiRunning ? bladeMove : "按刀待命",
                         active: act.geminiRunning,
+                        selected: vm.selectedTarget == "Gemini",
                         accent: geminiColor
                     ) {
-                        BladeFighterView(active: act.geminiRunning, moveName: bladeMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                        BladeFighterView(active: act.geminiRunning, moveName: bladeMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
                     }
 
-                    quadHeroCard(
+                    leftHeroSlot(
                         name: "DeepSeek",
-                        weaponTag: "流星锤",
+                        targetKey: "DeepSeek",
                         subtitle: act.deepseekRunning ? hammerMove : "垂锤待命",
                         active: act.deepseekRunning,
+                        selected: vm.selectedTarget == "DeepSeek",
                         accent: dsColor
                     ) {
-                        MeteorHammerFighterView(active: act.deepseekRunning, moveName: hammerMove, layoutSize: 40, scale: 0.86, forcePhase: previewPhase)
+                        MeteorHammerFighterView(active: act.deepseekRunning, moveName: hammerMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
                     }
                 }
+                .frame(width: 112)
+                .zIndex(12)
 
-                if vm.showCollabGuide {
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 5) {
-                        collabStepRow(num: "枪", color: agyColor, title: "Antigravity · 主控编排", detail: "架构拆解、浏览器与视觉验收、统筹派单")
-                        collabStepRow(num: "剑", color: codexColor, title: "Codex · 核心编码", detail: "MCP 派单、Worktree 隔离开发、独立审查")
-                        collabStepRow(num: "刀", color: geminiColor, title: "Gemini · 多模态智囊", detail: "原生桌面端感知、深度研究、图文创意")
-                        collabStepRow(num: "锤", color: dsColor, title: "DeepSeek · 深度推理", detail: "R1 推理攻坚、边界推演、DeepSeek Harness 联动")
+                // 右侧宽敞实时对话区（与左栏等高对齐）
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(act.badgeColor)
+                            .frame(width: 7, height: 7)
+                        Text(statusHeadline(act))
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(act.chatMessages.count) 条对话")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.55))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
                     }
-                    .padding(.top, 2)
-                }
-            }
-            .padding(11)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.065))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(act.mode == .idle ? Color.white.opacity(0.12) : act.badgeColor.opacity(0.50), lineWidth: 1)
-                    )
-            )
 
-            // 2) 下半区：四侠实时协作对话框（对话模式！）
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "bubble.left.and.bubble.right.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(Color(red: 0.68, green: 0.84, blue: 1.0))
-                    Text("四侠实时协作对话")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer()
-                    Text("\(act.chatMessages.count) 条传书")
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.58))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
-                }
+                    Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1)
 
-                if act.chatMessages.isEmpty {
-                    VStack(spacing: 6) {
-                        Text("四侠正在演武台静候指令")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.75))
-                        Text("当 Antigravity、Codex、Gemini 或 DeepSeek 相互派单、审查或回传结果时，对话气泡会实时出现在这里。")
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.50))
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 22)
-                    .padding(.horizontal, 12)
-                } else {
-                    let isDemoSnapshot = (previewPhase != nil)
-                    Group {
-                        if isDemoSnapshot {
-                            VStack(spacing: 8) {
-                                ForEach(act.chatMessages) { msg in
-                                    chatBubble(msg)
+                    if act.chatMessages.isEmpty {
+                        VStack(spacing: 6) {
+                            Spacer(minLength: 0)
+                            Text("四侠已列阵就绪")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.78))
+                            Text("直接在下方输入指令并回车，或点击左侧任意 AI 指定派单。")
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.48))
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if isSnapshotMode {
+                        VStack(spacing: 7) {
+                            ForEach(act.chatMessages.suffix(4)) { msg in
+                                chatBubble(msg)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical, showsIndicators: true) {
+                                VStack(spacing: 7) {
+                                    ForEach(act.chatMessages) { msg in
+                                        chatBubble(msg)
+                                            .id(msg.id)
+                                    }
+                                }
+                                .padding(.trailing, 2)
+                            }
+                            .onAppear {
+                                if let lastId = act.chatMessages.last?.id {
+                                    proxy.scrollTo(lastId, anchor: .bottom)
                                 }
                             }
-                        } else {
-                            ScrollViewReader { proxy in
-                                ScrollView(.vertical, showsIndicators: true) {
-                                    VStack(spacing: 8) {
-                                        ForEach(act.chatMessages) { msg in
-                                            chatBubble(msg)
-                                                .id(msg.id)
-                                        }
-                                    }
-                                    .padding(.trailing, 2)
-                                }
-                                .frame(height: 244)
-                                .onAppear {
-                                    if let lastId = act.chatMessages.last?.id {
-                                        proxy.scrollTo(lastId, anchor: .bottom)
-                                    }
-                                }
-                                .onChange(of: act.chatMessages.last?.id) { lastId in
-                                    guard let lastId else { return }
-                                    withAnimation(.easeOut(duration: 0.25)) {
-                                        proxy.scrollTo(lastId, anchor: .bottom)
-                                    }
+                            .onChange(of: act.chatMessages.last?.id) { lastId in
+                                guard let lastId else { return }
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    proxy.scrollTo(lastId, anchor: .bottom)
                                 }
                             }
                         }
                     }
                 }
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .frame(height: 332)
+                .background(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color.white.opacity(0.055))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(Color.white.opacity(0.11), lineWidth: 1)
+                        )
+                )
             }
-            .padding(11)
+
+            // 底部通栏：直接输入指令栏（点击即可直接输入，回车立刻发送！）
+            HStack(spacing: 8) {
+                Button(action: {
+                    if let idx = targetOptions.firstIndex(of: vm.selectedTarget) {
+                        vm.selectedTarget = targetOptions[(idx + 1) % targetOptions.count]
+                    } else {
+                        vm.selectedTarget = "DeepSeek"
+                    }
+                }) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(heroColor(for: vm.selectedTarget))
+                            .frame(width: 6, height: 6)
+                        Text("@\(vm.selectedTarget)")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(heroColor(for: vm.selectedTarget).opacity(0.24))
+                            .overlay(Capsule().stroke(heroColor(for: vm.selectedTarget).opacity(0.50), lineWidth: 1))
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("点击切换派单对象（或直接点左侧 AI 卡片）")
+
+                if isSnapshotMode {
+                    Text("输入指令直接派单给 @\(vm.selectedTarget)（回车发送）...")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    CommandInputField(
+                        text: $vm.commandText,
+                        placeholder: "输入指令直接派单给 @\(vm.selectedTarget)（回车发送）...",
+                        onSubmit: { vm.sendCommand() }
+                    )
+                    .frame(height: 22)
+                }
+
+                Button(action: { vm.sendCommand() }) {
+                    HStack(spacing: 4) {
+                        if vm.isSendingCommand {
+                            Text("派单中")
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                            Text("发送")
+                        }
+                    }
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule().fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.28, green: 0.62, blue: 1.0), Color(red: 0.56, green: 0.42, blue: 1.0)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.white.opacity(0.085))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.11), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .stroke(Color.white.opacity(0.20), lineWidth: 1)
                     )
             )
         }
     }
 
+    private func leftHeroSlot<Fighter: View>(
+        name: String,
+        targetKey: String,
+        subtitle: String,
+        active: Bool,
+        selected: Bool,
+        accent: Color,
+        @ViewBuilder fighter: () -> Fighter
+    ) -> some View {
+        Button(action: { vm.selectedTarget = targetKey }) {
+            VStack(spacing: 2) {
+                fighter()
+                HStack(spacing: 3) {
+                    Circle()
+                        .fill(active ? accent : Color.white.opacity(0.32))
+                        .frame(width: 5.5, height: 5.5)
+                    Text(name)
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.white.opacity((active || selected) ? 1.0 : 0.85))
+                        .lineLimit(1)
+                }
+                Text(subtitle)
+                    .font(.system(size: 10, weight: active ? .semibold : .regular))
+                    .foregroundColor(active ? accent : .white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: 78.5)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(selected ? accent.opacity(0.20) : (active ? accent.opacity(0.13) : Color.white.opacity(0.045)))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(selected ? accent.opacity(0.85) : (active ? accent.opacity(0.45) : Color.white.opacity(0.10)), lineWidth: selected ? 1.5 : 1)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
     private func heroIndex(for name: String) -> Int {
         let lower = name.lowercased()
+        if lower == "你" || lower == "user" { return 4 }
         if lower.contains("codex") { return 1 }
         if lower.contains("gemini") { return 2 }
         if lower.contains("deepseek") { return 3 }
@@ -2974,6 +3263,7 @@ struct LiveCollabCardView: View {
         case 1: return Color(red: 0.22, green: 0.90, blue: 0.70)
         case 2: return Color(red: 0.76, green: 0.50, blue: 1.0)
         case 3: return Color(red: 0.38, green: 0.64, blue: 1.0)
+        case 4: return Color(red: 1.00, green: 0.76, blue: 0.32)
         default: return Color(red: 0.36, green: 0.74, blue: 1.0)
         }
     }
@@ -2983,6 +3273,7 @@ struct LiveCollabCardView: View {
         case 1: return "剑"
         case 2: return "刀"
         case 3: return "锤"
+        case 4: return "令"
         default: return "枪"
         }
     }
@@ -3394,8 +3685,8 @@ struct QuotaDashboardView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.16)))
             }
 
-            // 上：四侠并列演武台 + 下：四侠实时对话气泡框
-            LiveCollabCardView(vm: vm)
+            // 左：四侠竖排 + 右：实时对话区 + 底：直接输入指令栏
+            LiveCollabCardView(vm: vm, isSnapshotMode: isSnapshotMode)
 
             // 极简底部通道状态栏
             HStack(spacing: 8) {
@@ -3416,7 +3707,7 @@ struct QuotaDashboardView: View {
             .padding(.top, 2)
         }
         .padding(16)
-        .frame(width: 472)
+        .frame(width: 528)
         .background(glassSurface(cornerRadius: 18))
         .padding(.horizontal, 44)
         .padding(.top, 12)
@@ -3463,16 +3754,35 @@ final class InteractiveHostingView<Content: View>: NSHostingView<Content> {
 
 final class FloatingQuotaPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeMain: Bool { true }
 
     var onUserDraggedWindow: ((NSRect) -> Void)?
     private var mouseDownScreenPoint: NSPoint?
     private var mouseDownWindowOrigin: NSPoint?
     private var didDragBeyondThreshold = false
 
+    private func isTextInputView(_ view: NSView?) -> Bool {
+        var cur = view
+        while let v = cur {
+            if v is NSTextField || v is NSTextView || v is NSText { return true }
+            cur = v.superview
+        }
+        return false
+    }
+
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
+            let hit = contentView?.hitTest(event.locationInWindow)
+            if isTextInputView(hit) {
+                NSApp.activate(ignoringOtherApps: true)
+                makeKeyAndOrderFront(nil)
+                mouseDownScreenPoint = nil
+                mouseDownWindowOrigin = nil
+                didDragBeyondThreshold = false
+                super.sendEvent(event)
+                return
+            }
             mouseDownScreenPoint = NSEvent.mouseLocation
             mouseDownWindowOrigin = frame.origin
             didDragBeyondThreshold = false
@@ -3620,8 +3930,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting.sizingOptions = [.intrinsicContentSize]
 
         panel = FloatingQuotaPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 416, height: 640),
-            styleMask: [.borderless, .nonactivatingPanel],
+            contentRect: NSRect(x: 0, y: 0, width: 528, height: 500),
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
