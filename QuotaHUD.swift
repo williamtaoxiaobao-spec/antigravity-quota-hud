@@ -3223,8 +3223,7 @@ struct LiveCollabCardView: View {
                     }
                 }
                 .padding(10)
-                .frame(maxWidth: .infinity)
-                .frame(height: 332)
+                .frame(maxWidth: .infinity, maxHeight: isSnapshotMode ? 332 : .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
                         .fill(Color.white.opacity(0.055))
@@ -3349,8 +3348,7 @@ struct LiveCollabCardView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .frame(height: 78.5)
+            .frame(maxWidth: .infinity, minHeight: 74, maxHeight: isSnapshotMode ? 78.5 : .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(selected ? accent.opacity(0.20) : (active ? accent.opacity(0.13) : Color.white.opacity(0.045)))
@@ -3814,19 +3812,32 @@ struct QuotaDashboardView: View {
                     .foregroundColor(act.deepseekMcpConfigured ? Color(red: 0.42, green: 0.70, blue: 1.0) : .white.opacity(0.45))
 
                 Spacer()
-                Text("更新 \(vm.updatedAt)")
+                Text("拖边缘可缩放 · 更新 \(vm.updatedAt)")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.60))
+                    .foregroundColor(.white.opacity(0.58))
             }
             .font(.system(size: 11, weight: .medium))
             .padding(.top, 2)
         }
         .padding(16)
-        .frame(width: 528)
+        .frame(
+            minWidth: isSnapshotMode ? 560 : 480,
+            maxWidth: isSnapshotMode ? 560 : .infinity,
+            minHeight: isSnapshotMode ? 480 : 420,
+            maxHeight: isSnapshotMode ? 480 : .infinity
+        )
         .background(glassSurface(cornerRadius: 18))
-        .padding(.horizontal, 44)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
+        .overlay(alignment: .bottomTrailing) {
+            if !isSnapshotMode {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.white.opacity(0.32))
+                    .padding(7)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, isSnapshotMode ? 44 : 12)
+        .padding(.vertical, isSnapshotMode ? 12 : 8)
     }
 
     @ViewBuilder
@@ -3888,9 +3899,12 @@ final class FloatingQuotaPanel: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
-            let hit = contentView?.hitTest(event.locationInWindow)
-            // 底部 96pt 为输入指令栏区域：点击时立即激活窗口并交由原生文本输入，绝不拦截成拖动！
-            if event.locationInWindow.y < 96 || isTextInputView(hit) {
+            let loc = event.locationInWindow
+            let edgeMargin: CGFloat = 12
+            let nearEdge = loc.x <= edgeMargin || loc.x >= frame.width - edgeMargin || loc.y <= edgeMargin || loc.y >= frame.height - edgeMargin
+            let hit = contentView?.hitTest(loc)
+            // 边框缩放区 or 底部 96pt 输入指令栏：直接交给原生缩放/文本输入，绝不拦截成拖窗！
+            if nearEdge || loc.y < 96 || isTextInputView(hit) {
                 NSApp.activate(ignoringOtherApps: true)
                 makeKeyAndOrderFront(nil)
                 mouseDownScreenPoint = nil
@@ -3957,7 +3971,7 @@ final class FloatingQuotaPanel: NSWindow {
 // MARK: - App Lifecycle
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let vm = QuotaViewModel()
     var panel: FloatingQuotaPanel!
     var statusItem: NSStatusItem!
@@ -3966,6 +3980,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let kAnchorMaxX = "QuotaHUD_AnchorMaxX"
     private let kAnchorMaxY = "QuotaHUD_AnchorMaxY"
     private let kHasCustomAnchor = "QuotaHUD_HasCustomAnchor"
+    private let kExpandedW = "QuotaHUD_ExpandedW"
+    private let kExpandedH = "QuotaHUD_ExpandedH"
+    private var isProgrammaticResize = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
@@ -4056,14 +4073,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.panel.orderOut(nil)
         })
         let hosting = InteractiveHostingView(rootView: rootView)
-        hosting.sizingOptions = [.intrinsicContentSize]
+        hosting.sizingOptions = []
 
         panel = FloatingQuotaPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 528, height: 500),
-            styleMask: [.borderless],
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 540),
+            styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
         )
+        panel.minSize = NSSize(width: 504, height: 440)
+        panel.maxSize = NSSize(width: 1440, height: 1100)
+        panel.delegate = self
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -4121,11 +4141,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func windowDidResize(_ notification: Notification) {
+        guard !isProgrammaticResize, !vm.isCompact, panel != nil else { return }
+        let f = panel.frame
+        UserDefaults.standard.set(Double(f.width.rounded()), forKey: kExpandedW)
+        UserDefaults.standard.set(Double(f.height.rounded()), forKey: kExpandedH)
+        UserDefaults.standard.set(true, forKey: kHasCustomAnchor)
+        UserDefaults.standard.set(Double(f.maxX.rounded()), forKey: kAnchorMaxX)
+        UserDefaults.standard.set(Double(f.maxY.rounded()), forKey: kAnchorMaxY)
+    }
+
     private func applyTopRightAnchor(maxX: CGFloat, maxY: CGFloat, animated: Bool) {
-        panel.contentView?.layoutSubtreeIfNeeded()
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 416, height: 620)
-        let w = max(fitting.width, vm.isCompact ? 360 : 416).rounded()
-        let h = max(fitting.height, vm.isCompact ? 60 : 240).rounded()
+        isProgrammaticResize = true
+        defer { isProgrammaticResize = false }
+
+        let w: CGFloat
+        let h: CGFloat
+        if vm.isCompact {
+            panel.styleMask.remove(.resizable)
+            panel.minSize = NSSize(width: 320, height: 56)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            let fitting = panel.contentView?.fittingSize ?? NSSize(width: 420, height: 84)
+            w = max(fitting.width, 360).rounded()
+            h = max(fitting.height, 60).rounded()
+        } else {
+            if !panel.styleMask.contains(.resizable) {
+                panel.styleMask.insert(.resizable)
+            }
+            panel.minSize = NSSize(width: 504, height: 440)
+            let savedW = CGFloat(UserDefaults.standard.double(forKey: kExpandedW))
+            let savedH = CGFloat(UserDefaults.standard.double(forKey: kExpandedH))
+            w = max(504, savedW > 100 ? savedW : 620).rounded()
+            h = max(440, savedH > 100 ? savedH : 540).rounded()
+        }
 
         var x = (maxX - w).rounded()
         var y = (maxY - h).rounded()
