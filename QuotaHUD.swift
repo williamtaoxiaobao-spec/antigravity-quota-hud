@@ -3270,15 +3270,15 @@ struct LiveCollabCardView: View {
                         .foregroundColor(.white.opacity(0.45))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    CommandInputField(
-                        text: $vm.commandText,
-                        placeholder: "输入指令直接派单给 @\(vm.selectedTarget)（回车发送）...",
-                        onCreated: { tf in
-                            DispatchQueue.main.async { vm.inputFieldRef = tf }
-                        },
-                        onSubmit: { vm.sendCommand() }
-                    )
-                    .frame(height: 22)
+                    TextField("输入指令直接派单给 @\(vm.selectedTarget)（回车发送）...", text: $vm.commandText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white)
+                        .onSubmit {
+                            vm.sendCommand()
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
 
                 Button(action: { vm.sendCommand() }) {
@@ -3318,10 +3318,6 @@ struct LiveCollabCardView: View {
                             .stroke(Color.white.opacity(0.20), lineWidth: 1)
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .onTapGesture {
-                vm.focusCommandInput()
-            }
         }
     }
 
@@ -3871,7 +3867,7 @@ final class InteractiveHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-final class FloatingQuotaPanel: NSPanel {
+final class FloatingQuotaPanel: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
@@ -3893,7 +3889,8 @@ final class FloatingQuotaPanel: NSPanel {
         switch event.type {
         case .leftMouseDown:
             let hit = contentView?.hitTest(event.locationInWindow)
-            if isTextInputView(hit) {
+            // 底部 96pt 为输入指令栏区域：点击时立即激活窗口并交由原生文本输入，绝不拦截成拖动！
+            if event.locationInWindow.y < 96 || isTextInputView(hit) {
                 NSApp.activate(ignoringOtherApps: true)
                 makeKeyAndOrderFront(nil)
                 mouseDownScreenPoint = nil
@@ -4070,10 +4067,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
         panel.acceptsMouseMovedEvents = true
-        panel.becomesKeyOnlyIfNeeded = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = hosting
