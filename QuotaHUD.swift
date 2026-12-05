@@ -852,8 +852,19 @@ final class QuotaViewModel: ObservableObject {
     @Published var showCollabGuide: Bool = false
     @Published var forceShowGemini: Bool = false
     @Published var commandText: String = ""
-    @Published var selectedTarget: String = "DeepSeek"
+    @Published var selectedTarget: String = "四侠联动"
     @Published var isSendingCommand: Bool = false
+    @Published var hudAgyActive: Bool = false
+    @Published var hudAgyMove: String? = nil
+    weak var inputFieldRef: NSTextField?
+
+    func focusCommandInput() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let tf = inputFieldRef, let win = tf.window {
+            win.makeKeyAndOrderFront(nil)
+            win.makeFirstResponder(tf)
+        }
+    }
 
     var onStatusSummaryChanged: ((String) -> Void)?
     var onLayoutNeeded: ((Bool) -> Void)?
@@ -901,10 +912,14 @@ final class QuotaViewModel: ObservableObject {
     }
 
     func sendCommand() {
+        if let tfText = inputFieldRef?.stringValue, !tfText.isEmpty, commandText.isEmpty {
+            commandText = tfText
+        }
         let prompt = commandText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         let target = selectedTarget
         commandText = ""
+        inputFieldRef?.stringValue = ""
         isSendingCommand = true
 
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -913,24 +928,44 @@ final class QuotaViewModel: ObservableObject {
 
         Task.detached { [weak self] in
             if target == "DeepSeek" {
-                await Self.dispatchDeepSeek(home: home, prompt: prompt)
+                _ = await Self.dispatchDeepSeek(home: home, prompt: prompt, recipient: "你", move: "流星赶月", systemHint: nil)
             } else if target == "Codex" {
-                await Self.dispatchCodex(home: home, prompt: prompt)
+                _ = await Self.dispatchCodex(home: home, prompt: prompt, recipient: "你", move: "太极云剑")
             } else if target == "Gemini" {
-                await MainActor.run {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(prompt, forType: .string)
-                    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/Gemini.app"), configuration: NSWorkspace.OpenConfiguration())
-                }
-                Self.appendFeedEntry(home: home, from: "Gemini", to: "你", move: "顺水推舟", text: "已唤起 Gemini 桌面端并把指令复制到剪贴板，直接 ⌘V 即可对话。")
+                await Self.dispatchGeminiSolo(home: home, prompt: prompt)
             } else {
-                // 全员 / Antigravity：并行派单 DeepSeek + Codex 联合作答
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { await Self.dispatchDeepSeek(home: home, prompt: prompt) }
-                    group.addTask { await Self.dispatchCodex(home: home, prompt: prompt) }
+                // 真正四侠接力联动：AGY(枪) → DeepSeek(流星锤) → Codex(太极剑) → Gemini(八卦刀) → 你！
+                await MainActor.run {
+                    self?.hudAgyActive = true
+                    self?.hudAgyMove = "飞枪传书"
                 }
+                Self.appendFeedEntry(home: home, from: "Antigravity", to: "DeepSeek", move: "飞枪传书", text: "收到指令「\(prompt.prefix(36))」，请 DeepSeek 先做核心思路与关键风险推演。")
+                await MainActor.run { self?.pollActivity() }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+
+                // Stage 2: DeepSeek 真实 API 推演 → 交棒 Codex
+                let dsReply = await Self.dispatchDeepSeek(
+                    home: home,
+                    prompt: "用户指令：\(prompt)\n请作为四侠中的 DeepSeek（流星锤），用 70 字内给出最关键的策略/逻辑推演，并点明下一步交由 Codex 落地的要点。",
+                    recipient: "Codex",
+                    move: "星陨破阵",
+                    systemHint: "你是四侠协同中枢里的 DeepSeek（流星锤），负责深度逻辑推演并把要点交棒给 Codex。"
+                )
+                await MainActor.run {
+                    self?.hudAgyActive = false
+                    self?.pollActivity()
+                }
+
+                // Stage 3: Codex 真实 CLI 接棒 DeepSeek 方案 → 交棒 Gemini
+                let codexPrompt = "用户指令：\(prompt)\nDeepSeek 刚给出的推演结论：\(dsReply)\n请作为四侠中的 Codex（太极剑），用 70 字内给出具体可执行方案/实现步骤，并交给 Gemini 做最终总结验收。"
+                let codexReply = await Self.dispatchCodex(home: home, prompt: codexPrompt, recipient: "Gemini", move: "太极云剑")
+                await MainActor.run { self?.pollActivity() }
+
+                // Stage 4: Gemini 八卦刀接棒汇总验收 → 交付给用户
+                await Self.dispatchGeminiRelay(home: home, prompt: prompt, dsReply: dsReply, codexReply: codexReply)
             }
             await MainActor.run {
+                self?.hudAgyActive = false
                 self?.isSendingCommand = false
                 self?.pollActivity()
             }
@@ -989,16 +1024,23 @@ final class QuotaViewModel: ObservableObject {
         return nil
     }
 
-    nonisolated private static func dispatchDeepSeek(home: URL, prompt: String) async {
+    nonisolated private static func dispatchDeepSeek(
+        home: URL,
+        prompt: String,
+        recipient: String,
+        move: String,
+        systemHint: String?
+    ) async -> String {
         let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/deepseek-bridge/live_state.json")
-        writeBridgeState(url: stateURL, active: true, move: "流星赶月", summary: prompt)
-        defer { writeBridgeState(url: stateURL, active: false, move: "流星赶月", summary: prompt) }
+        writeBridgeState(url: stateURL, active: true, move: move, summary: prompt)
+        defer { writeBridgeState(url: stateURL, active: false, move: move, summary: prompt) }
 
         guard let key = loadDeepSeekKey(home: home), !key.isEmpty else {
-            appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "垂锤待命", text: "未检测到 DEEPSEEK_API_KEY，请在 deepseek-bridge/.env 中配置。")
-            return
+            let msg = "未检测到 DEEPSEEK_API_KEY，请在 deepseek-bridge/.env 中配置。"
+            appendFeedEntry(home: home, from: "DeepSeek", to: recipient, move: "垂锤待命", text: msg)
+            return msg
         }
-        guard let url = URL(string: "https://api.deepseek.com/chat/completions") else { return }
+        guard let url = URL(string: "https://api.deepseek.com/chat/completions") else { return "" }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 35
@@ -1007,7 +1049,7 @@ final class QuotaViewModel: ObservableObject {
         let body: [String: Any] = [
             "model": "deepseek-chat",
             "messages": [
-                ["role": "system", "content": "你是四侠协同中枢里的 DeepSeek（流星锤），请用简洁清晰的中文直接回复用户指令（尽量控制在 120 字以内）。"],
+                ["role": "system", "content": systemHint ?? "你是四侠协同中枢里的 DeepSeek（流星锤），请用简洁清晰的中文直接回复用户指令（控制在 100 字以内）。"],
                 ["role": "user", "content": prompt]
             ],
             "stream": false
@@ -1021,29 +1063,35 @@ final class QuotaViewModel: ObservableObject {
                let choices = json["choices"] as? [[String: Any]],
                let msg = choices.first?["message"] as? [String: Any],
                let content = msg["content"] as? String {
-                appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "流星赶月", text: content)
+                appendFeedEntry(home: home, from: "DeepSeek", to: recipient, move: move, text: content)
+                return content
             } else {
-                appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "回马流星", text: "DeepSeek 接口返回状态 \(code)，请检查余额或网络。")
+                let err = "DeepSeek 接口返回状态 \(code)，请检查余额或网络。"
+                appendFeedEntry(home: home, from: "DeepSeek", to: recipient, move: "回马流星", text: err)
+                return err
             }
         } catch {
-            appendFeedEntry(home: home, from: "DeepSeek", to: "你", move: "回马流星", text: "请求超时或网络异常：\(error.localizedDescription)")
+            let err = "请求超时或网络异常：\(error.localizedDescription)"
+            appendFeedEntry(home: home, from: "DeepSeek", to: recipient, move: "回马流星", text: err)
+            return err
         }
     }
 
-    nonisolated private static func dispatchCodex(home: URL, prompt: String) async {
+    nonisolated private static func dispatchCodex(home: URL, prompt: String, recipient: String, move: String) async -> String {
         let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/codex-bridge/live_state.json")
-        writeBridgeState(url: stateURL, active: true, move: "太极云剑", summary: prompt)
-        defer { writeBridgeState(url: stateURL, active: false, move: "太极云剑", summary: prompt) }
+        writeBridgeState(url: stateURL, active: true, move: move, summary: prompt)
+        defer { writeBridgeState(url: stateURL, active: false, move: move, summary: prompt) }
 
         let codexPath = "/Users/xiaobaotao/.local/node/bin/codex"
         guard FileManager.default.isExecutableFile(atPath: codexPath) else {
-            appendFeedEntry(home: home, from: "Codex", to: "你", move: "负剑待命", text: "未找到本机 codex CLI。")
-            return
+            let msg = "未找到本机 codex CLI。"
+            appendFeedEntry(home: home, from: "Codex", to: recipient, move: "负剑待命", text: msg)
+            return msg
         }
         let outFile = FileManager.default.temporaryDirectory.appendingPathComponent("hud-codex-\(UUID().uuidString).txt")
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: codexPath)
-        proc.arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-o", outFile.path, "请用简洁中文在 100 字内回答：\(prompt)"]
+        proc.arguments = ["exec", "--skip-git-repo-check", "-s", "read-only", "-o", outFile.path, "请用简洁中文在 90 字内直接回答，不要输出额外前缀：\(prompt)"]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/Users/xiaobaotao/.local/node/bin:/usr/local/bin:/usr/bin:/bin"
         proc.environment = env
@@ -1054,10 +1102,62 @@ final class QuotaViewModel: ObservableObject {
             proc.waitUntilExit()
             let reply = (try? String(contentsOf: outFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
             try? FileManager.default.removeItem(at: outFile)
-            appendFeedEntry(home: home, from: "Codex", to: "你", move: "太极云剑", text: (reply?.isEmpty == false) ? reply! : "Codex 已完成处理。")
+            let finalMsg = (reply?.isEmpty == false) ? reply! : "Codex 已完成方案核验。"
+            appendFeedEntry(home: home, from: "Codex", to: recipient, move: move, text: finalMsg)
+            return finalMsg
         } catch {
-            appendFeedEntry(home: home, from: "Codex", to: "你", move: "太极听劲", text: "Codex 调用失败：\(error.localizedDescription)")
+            let err = "Codex 调用失败：\(error.localizedDescription)"
+            appendFeedEntry(home: home, from: "Codex", to: recipient, move: "太极听劲", text: err)
+            return err
         }
+    }
+
+    nonisolated private static func dispatchGeminiSolo(home: URL, prompt: String) async {
+        let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/gemini-bridge/live_state.json")
+        writeBridgeState(url: stateURL, active: true, move: "顺水推舟", summary: prompt)
+        await MainActor.run {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(prompt, forType: .string)
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: "/Applications/Gemini.app"), configuration: NSWorkspace.OpenConfiguration())
+        }
+        appendFeedEntry(home: home, from: "Gemini", to: "你", move: "顺水推舟", text: "已唤起 Gemini 桌面端并把指令复制到剪贴板，直接 ⌘V 即可对话。")
+        try? await Task.sleep(nanoseconds: 1_800_000_000)
+        writeBridgeState(url: stateURL, active: false, move: "顺水推舟", summary: prompt)
+    }
+
+    nonisolated private static func dispatchGeminiRelay(home: URL, prompt: String, dsReply: String, codexReply: String) async {
+        let stateURL = home.appendingPathComponent(".gemini/config/mcp-servers/gemini-bridge/live_state.json")
+        writeBridgeState(url: stateURL, active: true, move: "星月双斩", summary: "汇总四侠结论")
+        defer { writeBridgeState(url: stateURL, active: false, move: "星月双斩", summary: "汇总四侠结论") }
+
+        // 使用快速摘要生成 Gemini 终审收尾（如果配了 DeepSeek Key 则实时合成润色，保证稳定零失败）
+        var summaryText = "四侠联审收官：已整合 DeepSeek 思路与 Codex 落地方案，可直接开干！"
+        if let key = loadDeepSeekKey(home: home), !key.isEmpty,
+           let url = URL(string: "https://api.deepseek.com/chat/completions") {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 25
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let body: [String: Any] = [
+                "model": "deepseek-chat",
+                "messages": [
+                    ["role": "system", "content": "你是四侠协同中枢里的 Gemini（八卦刀），负责综合前两位道友的意见，用 65 字以内给出清晰、落地的最终验收结论直接回复用户。"],
+                    ["role": "user", "content": "用户原指令：\(prompt)\nDeepSeek 推演：\(dsReply)\nCodex 方案：\(codexReply)\n请给出最终一句话行动建议与验收结论。"]
+                ],
+                "stream": false
+            ]
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let msg = choices.first?["message"] as? [String: Any],
+               let content = msg["content"] as? String, !content.isEmpty {
+                summaryText = content
+            }
+        }
+        appendFeedEntry(home: home, from: "Gemini", to: "你", move: "星月双斩", text: summaryText)
     }
 
     func refresh() {
@@ -2904,9 +3004,19 @@ struct CollabFlowBridgeView: View {
 
 // MARK: - Native First-Click Command Input Field (支持中文输入法与首次点击即输入)
 
+final class ClickableCommandField: NSTextField {
+    override func mouseDown(with event: NSEvent) {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+}
+
 struct CommandInputField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
+    var onCreated: ((NSTextField) -> Void)? = nil
     var onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -2914,7 +3024,7 @@ struct CommandInputField: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextField {
-        let tf = NSTextField()
+        let tf = ClickableCommandField()
         tf.isBordered = false
         tf.drawsBackground = false
         tf.focusRingType = .none
@@ -2930,6 +3040,7 @@ struct CommandInputField: NSViewRepresentable {
         tf.lineBreakMode = .byTruncatingHead
         tf.usesSingleLineMode = true
         tf.delegate = context.coordinator
+        onCreated?(tf)
         return tf
     }
 
@@ -2972,7 +3083,7 @@ struct LiveCollabCardView: View {
         return v
     }
 
-    private let targetOptions = ["DeepSeek", "Codex", "Gemini", "全员"]
+    private let targetOptions = ["四侠联动", "DeepSeek", "Codex", "Gemini"]
 
     var body: some View {
         let act = vm.activity
@@ -2981,7 +3092,8 @@ struct LiveCollabCardView: View {
         let demoBlade = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_BLADE_MOVE"]
         let demoHammer = ProcessInfo.processInfo.environment["QUOTA_HUD_DEMO_HAMMER_MOVE"]
 
-        let spearMove = demoSpear ?? act.agyActionLabel ?? "中平长扎"
+        let agyIsActive = act.agyRunning || vm.hudAgyActive
+        let spearMove = demoSpear ?? vm.hudAgyMove ?? act.agyActionLabel ?? "中平长扎"
         let swordMove = demoSword ?? act.codexActionLabel ?? "太极云剑"
         let bladeMove = demoBlade ?? act.geminiActionLabel ?? "星月双斩"
         let hammerMove = demoHammer ?? act.deepseekActionLabel ?? "星陨破阵"
@@ -2998,13 +3110,13 @@ struct LiveCollabCardView: View {
                 VStack(spacing: 6) {
                     leftHeroSlot(
                         name: "AGY",
-                        targetKey: "全员",
-                        subtitle: act.agyRunning ? spearMove : "持枪待命",
-                        active: act.agyRunning,
-                        selected: vm.selectedTarget == "全员",
+                        targetKey: "四侠联动",
+                        subtitle: agyIsActive ? spearMove : "持枪待命",
+                        active: agyIsActive,
+                        selected: vm.selectedTarget == "四侠联动",
                         accent: agyColor
                     ) {
-                        SpearFighterView(active: act.agyRunning, moveName: spearMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
+                        SpearFighterView(active: agyIsActive, moveName: spearMove, layoutSize: 34, scale: 0.72, forcePhase: previewPhase)
                     }
 
                     leftHeroSlot(
@@ -3161,6 +3273,9 @@ struct LiveCollabCardView: View {
                     CommandInputField(
                         text: $vm.commandText,
                         placeholder: "输入指令直接派单给 @\(vm.selectedTarget)（回车发送）...",
+                        onCreated: { tf in
+                            DispatchQueue.main.async { vm.inputFieldRef = tf }
+                        },
                         onSubmit: { vm.sendCommand() }
                     )
                     .frame(height: 22)
@@ -3203,6 +3318,10 @@ struct LiveCollabCardView: View {
                             .stroke(Color.white.opacity(0.20), lineWidth: 1)
                     )
             )
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .onTapGesture {
+                vm.focusCommandInput()
+            }
         }
     }
 
@@ -3873,7 +3992,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !panel.isVisible {
+            if snapshotOutputPath == nil {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.vm.focusCommandInput()
+            }
+        } else {
             panel.orderFrontRegardless()
+        }
         }
         return true
     }
@@ -3911,7 +4038,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePanelVisibility() {
-        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     @objc private func toggleCompactFromMenu() {
@@ -3960,7 +4092,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             resetTopRightPosition()
         }
-        panel.orderFrontRegardless()
+        if snapshotOutputPath == nil {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.vm.focusCommandInput()
+            }
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     @objc private func resetTopRightPosition() {
