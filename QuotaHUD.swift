@@ -3883,88 +3883,25 @@ final class FloatingQuotaPanel: NSWindow {
     override var canBecomeMain: Bool { true }
 
     var onUserDraggedWindow: ((NSRect) -> Void)?
-    private var mouseDownScreenPoint: NSPoint?
-    private var mouseDownWindowOrigin: NSPoint?
-    private var didDragBeyondThreshold = false
-
-    private func isTextInputView(_ view: NSView?) -> Bool {
-        var cur = view
-        while let v = cur {
-            if v is NSTextField || v is NSTextView || v is NSText { return true }
-            cur = v.superview
-        }
-        return false
-    }
 
     override func sendEvent(_ event: NSEvent) {
-        switch event.type {
-        case .leftMouseDown:
+        if event.type == .leftMouseDown {
             let loc = event.locationInWindow
-            let edgeMargin: CGFloat = 12
+            let edgeMargin: CGFloat = 10
             let nearEdge = loc.x <= edgeMargin || loc.x >= frame.width - edgeMargin || loc.y <= edgeMargin || loc.y >= frame.height - edgeMargin
-            let hit = contentView?.hitTest(loc)
-            // 边框缩放区 or 底部 96pt 输入指令栏：直接交给原生缩放/文本输入，绝不拦截成拖窗！
-            if nearEdge || loc.y < 96 || isTextInputView(hit) {
+            if !nearEdge {
                 NSApp.activate(ignoringOtherApps: true)
                 makeKeyAndOrderFront(nil)
-                mouseDownScreenPoint = nil
-                mouseDownWindowOrigin = nil
-                didDragBeyondThreshold = false
-                super.sendEvent(event)
+            }
+            // 仅在顶部标题栏区域（且避开右上角按钮区）支持拖动窗口，其余区域完全交由原生缩放、滚动与文本输入！
+            let inHeaderBar = (loc.y >= frame.height - 54) && (loc.x < frame.width - 130) && !nearEdge
+            if inHeaderBar {
+                performDrag(with: event)
+                onUserDraggedWindow?(frame)
                 return
             }
-            mouseDownScreenPoint = NSEvent.mouseLocation
-            mouseDownWindowOrigin = frame.origin
-            didDragBeyondThreshold = false
-            super.sendEvent(event)
-
-        case .leftMouseDragged:
-            if let startMouse = mouseDownScreenPoint, let startOrigin = mouseDownWindowOrigin {
-                let cur = NSEvent.mouseLocation
-                let dx = cur.x - startMouse.x
-                let dy = cur.y - startMouse.y
-                if didDragBeyondThreshold || hypot(dx, dy) > 3.5 {
-                    didDragBeyondThreshold = true
-                    let rawRect = NSRect(
-                        x: startOrigin.x + dx,
-                        y: startOrigin.y + dy,
-                        width: frame.width,
-                        height: frame.height
-                    )
-                    let aligned = (screen ?? NSScreen.main)?.backingAlignedRect(rawRect, options: .alignAllEdgesNearest) ?? rawRect
-                    setFrameOrigin(aligned.origin)
-                    onUserDraggedWindow?(frame)
-                    return
-                }
-            }
-            super.sendEvent(event)
-
-        case .leftMouseUp:
-            let wasDragging = didDragBeyondThreshold
-            mouseDownScreenPoint = nil
-            mouseDownWindowOrigin = nil
-            didDragBeyondThreshold = false
-            if wasDragging {
-                if let cancelEvent = NSEvent.mouseEvent(
-                    with: .leftMouseUp,
-                    location: NSPoint(x: -1000, y: -1000),
-                    modifierFlags: [],
-                    timestamp: event.timestamp,
-                    windowNumber: windowNumber,
-                    context: nil,
-                    eventNumber: event.eventNumber,
-                    clickCount: 0,
-                    pressure: 0
-                ) {
-                    super.sendEvent(cancelEvent)
-                }
-                return
-            }
-            super.sendEvent(event)
-
-        default:
-            super.sendEvent(event)
         }
+        super.sendEvent(event)
     }
 }
 
@@ -3985,6 +3922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var isProgrammaticResize = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupEditMenu()
         setupStatusItem()
         setupFloatingPanel()
 
@@ -4017,6 +3955,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         }
         return true
+    }
+
+    private func setupEditMenu() {
+        let mainMenu = NSMenu()
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupStatusItem() {
@@ -4077,10 +4028,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         panel = FloatingQuotaPanel(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 540),
-            styleMask: [.borderless, .resizable],
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.standardWindowButton(.closeButton)?.isHidden = true
+        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        panel.standardWindowButton(.zoomButton)?.isHidden = true
+        panel.isMovableByWindowBackground = false
         panel.minSize = NSSize(width: 504, height: 440)
         panel.maxSize = NSSize(width: 1440, height: 1100)
         panel.delegate = self
