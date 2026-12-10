@@ -3628,123 +3628,83 @@ struct QuotaDashboardView: View {
         return HStack(spacing: 14) {
             HStack(spacing: 7) {
                 if vm.activity.mode == .collaborating {
-                    HStack(spacing: 4) {
-                        SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                        if vm.activity.geminiRunning && vm.activity.codexRunning {
-                            BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                            SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                        } else {
-                            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: previewPhase != nil)) { tl in
-                                let p = previewPhase ?? (tl.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.0) / 2.0)
-                                let goRight = p < 0.5
-                                let u = goRight ? p * 2.0 : (p - 0.5) * 2.0
-                                let xOff = CGFloat((goRight ? (u - 0.5) : (0.5 - u)) * 10.0)
-                                let rot = goRight ? 45.0 : -135.0
-                                let returnColor = vm.activity.geminiRunning
-                                    ? Color(red: 0.76, green: 0.50, blue: 1.0)
-                                    : Color(red: 0.24, green: 0.92, blue: 0.72)
-                                Image(systemName: "paperplane.fill")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(goRight ? Color(red: 0.55, green: 0.78, blue: 1.0) : returnColor)
-                                    .rotationEffect(.degrees(rot))
-                                    .offset(x: xOff, y: goRight ? -1 : 1)
-                                    .frame(width: 24)
-                            }
-                            if vm.activity.geminiRunning && !vm.activity.codexRunning {
-                                BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                            } else {
-                                SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
-                            }
-                        }
-                    }
-                    .fixedSize()
-                } else if vm.activity.mode == .antigravityBusy {
-                    SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 26, scale: 0.62, forcePhase: previewPhase)
                     Text(vm.activity.compactBadgeText)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
-                        .fixedSize()
+                        .lineLimit(1)
+                } else if vm.activity.mode == .antigravityBusy {
+                    SpearFighterView(active: true, moveName: vm.activity.agyActionLabel, layoutSize: 26, scale: 0.62, forcePhase: previewPhase)
+                    Text(vm.activity.compactBadgeText)
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundColor(vm.activity.badgeColor)
+                        .lineLimit(1)
                 } else if vm.activity.mode == .codexBusy {
-                    SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    SwordFighterView(active: true, moveName: vm.activity.codexActionLabel, layoutSize: 26, scale: 0.62, forcePhase: previewPhase)
                     Text("Codex")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
-                        .fixedSize()
+                        .lineLimit(1)
                 } else if vm.activity.mode == .geminiBusy {
-                    BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    BladeFighterView(active: true, moveName: vm.activity.geminiActionLabel, layoutSize: 26, scale: 0.62, forcePhase: previewPhase)
                     Text("Gemini")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
-                        .fixedSize()
+                        .lineLimit(1)
                 } else if vm.activity.mode == .deepseekBusy {
-                    MeteorHammerFighterView(active: true, moveName: vm.activity.deepseekActionLabel, layoutSize: 30, scale: 0.72, forcePhase: previewPhase)
+                    MeteorHammerFighterView(active: true, moveName: vm.activity.deepseekActionLabel, layoutSize: 26, scale: 0.62, forcePhase: previewPhase)
                     Text("DeepSeek")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundColor(vm.activity.badgeColor)
-                        .fixedSize()
+                        .lineLimit(1)
                 } else {
                     Circle()
                         .fill(vm.errorMessage == nil ? vm.activity.badgeColor : Color.orange)
-                        .frame(width: 11, height: 11)
-                    Text("待命")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.88))
-                        .fixedSize()
+                        .frame(width: 9, height: 9)
+                    Text("四侠待命")
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.92))
+                        .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 11)
             .padding(.vertical, 5)
             .background(
                 Capsule()
-                    .fill(vm.activity.badgeColor.opacity(vm.activity.mode == .idle ? 0.14 : 0.22))
-                    .overlay(Capsule().stroke(vm.activity.badgeColor.opacity(0.35), lineWidth: 1))
+                    .fill(vm.activity.badgeColor.opacity(vm.activity.mode == .idle ? 0.16 : 0.24))
+                    .overlay(Capsule().stroke(vm.activity.badgeColor.opacity(0.40), lineWidth: 1))
             )
 
-            ForEach(vm.pools) { pool in
-                HStack(spacing: 8) {
-                    RingGauge(
-                        fraction: pool.minFraction,
-                        size: 34,
-                        lineWidth: 5,
-                        centerText: ""
-                    )
-                    Text(pool.key == "shared_gemini_main" ? "Gemini" : "Claude")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white)
-                        .fixedSize()
-                    Text(pool.minPercent.map { "\($0)%" } ?? "--")
-                        .font(.system(size: 22, weight: .heavy, design: .rounded))
-                        .foregroundColor(quotaColor(pool.minFraction))
-                        .monospacedDigit()
-                        .fixedSize()
-                }
-            }
+            Text("\(vm.activity.chatMessages.count) 条对话")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundColor(.white.opacity(0.75))
+                .lineLimit(1)
 
             Spacer(minLength: 4)
 
             HeaderIconButton(
                 systemName: "arrow.clockwise",
-                helpText: "立即刷新额度",
-                buttonSize: 34,
-                iconSize: 16
+                helpText: "立即刷新状态",
+                buttonSize: 28,
+                iconSize: 13
             ) {
                 vm.refresh()
             }
             HeaderIconButton(
                 systemName: "chevron.down",
-                helpText: "展开完整仪表盘",
-                buttonSize: 34,
-                iconSize: 16
+                helpText: "展开完整对话窗口",
+                buttonSize: 28,
+                iconSize: 13
             ) {
                 vm.toggleCompact()
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .fixedSize(horizontal: true, vertical: true)
-        .background(glassSurface(cornerRadius: 34))
-        .padding(.horizontal, 36)
-        .padding(.vertical, 18)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(glassSurface(cornerRadius: 28))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 
     private var expandedDashboard: some View {
@@ -3886,20 +3846,8 @@ final class FloatingQuotaPanel: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown {
-            let loc = event.locationInWindow
-            let edgeMargin: CGFloat = 10
-            let nearEdge = loc.x <= edgeMargin || loc.x >= frame.width - edgeMargin || loc.y <= edgeMargin || loc.y >= frame.height - edgeMargin
-            if !nearEdge {
-                NSApp.activate(ignoringOtherApps: true)
-                makeKeyAndOrderFront(nil)
-            }
-            // 仅在顶部标题栏区域（且避开右上角按钮区）支持拖动窗口，其余区域完全交由原生缩放、滚动与文本输入！
-            let inHeaderBar = (loc.y >= frame.height - 54) && (loc.x < frame.width - 130) && !nearEdge
-            if inHeaderBar {
-                performDrag(with: event)
-                onUserDraggedWindow?(frame)
-                return
-            }
+            NSApp.activate(ignoringOtherApps: true)
+            makeKeyAndOrderFront(nil)
         }
         super.sendEvent(event)
     }
@@ -4037,7 +3985,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
-        panel.isMovableByWindowBackground = false
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = true
         panel.minSize = NSSize(width: 504, height: 440)
         panel.maxSize = NSSize(width: 1440, height: 1100)
         panel.delegate = self
@@ -4098,6 +4047,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func windowDidMove(_ notification: Notification) {
+        guard !isProgrammaticResize, panel != nil else { return }
+        let f = panel.frame
+        UserDefaults.standard.set(true, forKey: kHasCustomAnchor)
+        UserDefaults.standard.set(Double(f.maxX.rounded()), forKey: kAnchorMaxX)
+        UserDefaults.standard.set(Double(f.maxY.rounded()), forKey: kAnchorMaxY)
+    }
+
     func windowDidResize(_ notification: Notification) {
         guard !isProgrammaticResize, !vm.isCompact, panel != nil else { return }
         let f = panel.frame
@@ -4116,11 +4073,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let h: CGFloat
         if vm.isCompact {
             panel.styleMask.remove(.resizable)
-            panel.minSize = NSSize(width: 320, height: 56)
-            panel.contentView?.layoutSubtreeIfNeeded()
-            let fitting = panel.contentView?.fittingSize ?? NSSize(width: 420, height: 84)
-            w = max(fitting.width, 360).rounded()
-            h = max(fitting.height, 60).rounded()
+            panel.minSize = NSSize(width: 340, height: 68)
+            w = 340
+            h = 72
         } else {
             if !panel.styleMask.contains(.resizable) {
                 panel.styleMask.insert(.resizable)
