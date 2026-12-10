@@ -3827,12 +3827,14 @@ struct QuotaDashboardView: View {
                 lineWidth: 1
             )
         }
+        .allowsHitTesting(false)
     }
 }
 
-// MARK: - First-Mouse Interactive HostingView & Pixel-Aligned Smooth-Drag Floating Panel
+// MARK: - First-Mouse Interactive HostingView & Native Movable Floating Window
 
 final class InteractiveHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
     }
@@ -3843,14 +3845,6 @@ final class FloatingQuotaPanel: NSWindow {
     override var canBecomeMain: Bool { true }
 
     var onUserDraggedWindow: ((NSRect) -> Void)?
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown {
-            NSApp.activate(ignoringOtherApps: true)
-            makeKeyAndOrderFront(nil)
-        }
-        super.sendEvent(event)
-    }
 }
 
 // MARK: - App Lifecycle
