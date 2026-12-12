@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>四侠协同中枢 · 枪剑刀流星锤</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%; width: 100%; overflow: hidden;
+      background: linear-gradient(160deg, #121722 0%, #0b0e16 100%);
+      color: #f3f6fb;
+      font-family: "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .shell { display: flex; flex-direction: column; height: 100%; padding: 14px; gap: 10px; }
+    .header { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: #5cb8ff; }
+    .title { font-size: 15px; font-weight: 700; }
+    .badge {
+      font-size: 11px; font-weight: 600; color: #a8dcff;
+      background: rgba(64, 148, 255, 0.22); padding: 3px 9px; border-radius: 999px;
+    }
+    .main { flex: 1; min-height: 0; display: flex; gap: 10px; }
+    .sidebar { width: 122px; display: flex; flex-direction: column; gap: 7px; }
+    .hero-card {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      border-radius: 11px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.10);
+      cursor: pointer; transition: all .18s ease; padding: 4px;
+    }
+    .hero-card:hover { background: rgba(255,255,255,0.08); }
+    .hero-card.selected { border-width: 1.5px; }
+    .hero-name { font-size: 11.5px; font-weight: 700; display: flex; align-items: center; gap: 4px; }
+    .hero-sub { font-size: 10.5px; opacity: 0.72; }
+    .chat-box {
+      flex: 1; min-width: 0; display: flex; flex-direction: column;
+      border-radius: 13px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.11);
+      padding: 10px; gap: 8px;
+    }
+    .chat-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.10); }
+    .chat-count { font-size: 10.5px; color: rgba(255,255,255,0.6); background: rgba(255,255,255,0.08); padding: 2px 8px; border-radius: 999px; }
+    .chat-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 4px; }
+    .bubble {
+      display: flex; gap: 8px; padding: 8px 10px; border-radius: 11px;
+      background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+    }
+    .glyph {
+      width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #fff;
+    }
+    .b-body { flex: 1; min-width: 0; }
+    .b-meta { display: flex; align-items: center; gap: 5px; font-size: 11px; margin-bottom: 3px; }
+    .b-move { font-size: 10px; padding: 1px 6px; border-radius: 999px; font-weight: 600; }
+    .b-time { margin-left: auto; font-size: 10px; opacity: 0.45; font-family: monospace; }
+    .b-text { font-size: 12.5px; line-height: 1.45; color: rgba(255,255,255,0.92); word-break: break-word; }
+    .input-bar {
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+      border-radius: 13px; background: rgba(255,255,255,0.085); border: 1px solid rgba(255,255,255,0.20);
+    }
+    .target-btn {
+      display: flex; align-items: center; gap: 5px; border: 1px solid rgba(92,184,255,0.55);
+      background: rgba(92,184,255,0.20); color: #fff; font-size: 11.5px; font-weight: 700;
+      padding: 6px 10px; border-radius: 999px; cursor: pointer; flex-shrink: 0;
+    }
+    .cmd-input {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: #fff; font-size: 13px;
+    }
+    .cmd-input::placeholder { color: rgba(255,255,255,0.42); }
+    .send-btn {
+      border: none; border-radius: 999px; padding: 6px 14px; color: #fff; font-size: 12px; font-weight: 700;
+      background: linear-gradient(90deg, #479eff, #8f6bff); cursor: pointer; flex-shrink: 0;
+    }
+    .send-btn:hover { filter: brightness(1.1); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div class="dot"></div>
+      <div class="title">四侠协同中枢</div>
+      <div class="badge">枪 · 剑 · 刀 · 流星锤</div>
+    </div>
+
+    <div class="main">
+      <div class="sidebar" id="sidebar"></div>
+      <div class="chat-box">
+        <div class="chat-head">
+          <span id="statusText">四侠列阵 · 随时接令</span>
+          <span class="chat-count" id="msgCount">0 条对话</span>
+        </div>
+        <div class="chat-list" id="chatList"></div>
+      </div>
+    </div>
+
+    <div class="input-bar">
+      <button class="target-btn" id="targetBtn">@四侠联动</button>
+      <input class="cmd-input" id="cmdInput" type="text" placeholder="输入指令直接派单给 @四侠联动（回车发送）..." autofocus />
+      <button class="send-btn" id="sendBtn">发送</button>
+    </div>
+  </div>
+
+  <script>
+    const HEROES = [
+      { key: 'agy',      target: '四侠联动', name: 'AGY',      idle: '持枪待命', color: '#5cbdff', glyph: '枪' },
+      { key: 'codex',    target: 'Codex',   name: 'Codex',    idle: '负剑待命', color: '#38e6b3', glyph: '剑' },
+      { key: 'gemini',   target: 'Gemini',  name: 'Gemini',   idle: '按刀待命', color: '#c280ff', glyph: '刀' },
+      { key: 'deepseek', target: 'DeepSeek',name: 'DeepSeek', idle: '垂锤待命', color: '#61a3ff', glyph: '锤' }
+    ];
+    const TARGETS = ['四侠联动', 'DeepSeek', 'Codex', 'Gemini'];
+    let selectedTarget = '四侠联动';
+    let lastState = { agy: {}, codex: {}, gemini: {}, deepseek: {}, messages: [] };
+    let lastMsgId = '';
+
+    const sidebar = document.getElementById('sidebar');
+    const chatList = document.getElementById('chatList');
+    const msgCount = document.getElementById('msgCount');
+    const statusText = document.getElementById('statusText');
+    const targetBtn = document.getElementById('targetBtn');
+    const cmdInput = document.getElementById('cmdInput');
+    const sendBtn = document.getElementById('sendBtn');
+
+    const canvases = {};
+    HEROES.forEach((h) => {
+      const card = document.createElement('div');
+      card.className = 'hero-card';
+      card.dataset.target = h.target;
+      const cv = document.createElement('canvas');
+      cv.width = 96; cv.height = 46;
+      cv.style.width = '96px'; cv.style.height = '46px';
+      canvases[h.key] = cv;
+      card.innerHTML = `<div class="hero-name"><span style="width:6px;height:6px;border-radius:50%;background:${h.color}"></span>${h.name}</div><div class="hero-sub" id="sub-${h.key}">${h.idle}</div>`;
+      card.prepend(cv);
+      card.addEventListener('click', () => setTarget(h.target));
+      sidebar.appendChild(card);
+    });
+
+    function setTarget(t) {
+      selectedTarget = t;
+      targetBtn.textContent = '@' + t;
+      cmdInput.placeholder = `输入指令直接派单给 @${t}（回车发送）...`;
+      document.querySelectorAll('.hero-card').forEach((c) => {
+        const match = c.dataset.target === t;
+        c.classList.toggle('selected', match);
+        const h = HEROES.find((x) => x.target === c.dataset.target);
+        c.style.borderColor = match ? h.color : 'rgba(255,255,255,0.10)';
+        c.style.background = match ? `${h.color}28` : 'rgba(255,255,255,0.045)';
+      });
+      cmdInput.focus();
+    }
+    setTarget('四侠联动');
+
+    targetBtn.addEventListener('click', () => {
+      setTarget(TARGETS[(TARGETS.indexOf(selectedTarget) + 1) % TARGETS.length]);
+    });
+
+    async function sendCmd() {
+      const prompt = cmdInput.value.trim();
+      if (!prompt) return;
+      cmdInput.value = '';
+      await fetch('/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: selectedTarget, prompt })
+      });
+      poll();
+    }
+    sendBtn.addEventListener('click', sendCmd);
+    cmdInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendCmd(); });
+
+    function heroMeta(name) {
+      const l = (name || '').toLowerCase();
+      if (l === '你') return { color: '#ffc252', glyph: '令' };
+      if (l.includes('codex')) return { color: '#38e6b3', glyph: '剑' };
+      if (l.includes('gemini')) return { color: '#c280ff', glyph: '刀' };
+      if (l.includes('deepseek')) return { color: '#61a3ff', glyph: '锤' };
+      return { color: '#5cbdff', glyph: '枪' };
+    }
+
+    function fmtTime(ts) {
+      const d = new Date(ts || Date.now());
+      return d.toTimeString().slice(0, 8);
+    }
+
+    async function poll() {
+      try {
+        const r = await fetch('/api/state');
+        lastState = await r.json();
+        HEROES.forEach((h) => {
+          const st = lastState[h.key] || {};
+          const el = document.getElementById('sub-' + h.key);
+          el.textContent = st.active ? (st.move || '出招中') : h.idle;
+          el.style.color = st.active ? h.color : 'rgba(255,255,255,0.58)';
+        });
+        const msgs = lastState.messages || [];
+        msgCount.textContent = `${msgs.length} 条对话`;
+        const activeCount = HEROES.filter((h) => lastState[h.key]?.active).length;
+        statusText.textContent = activeCount > 0 ? `正在协同出招 (${activeCount} 位活跃)` : '四侠列阵 · 随时接令';
+
+        const newest = msgs[msgs.length - 1]?.id || '';
+        if (newest !== lastMsgId) {
+          lastMsgId = newest;
+          chatList.innerHTML = msgs.map((m) => {
+            const meta = heroMeta(m.from);
+            return `<div class="bubble" style="border-color:${meta.color}44;background:${meta.color}14">
+              <div class="glyph" style="background:${meta.color}">${meta.glyph}</div>
+              <div class="b-body">
+                <div class="b-meta">
+                  <strong style="color:${meta.color}">${m.from}</strong>
+                  <span style="opacity:.45">→</span>
+                  <span>${m.to || '全员'}</span>
+                  <span class="b-move" style="color:${meta.color};background:${meta.color}24">${m.move || '协同'}</span>
+                  <span class="b-time">${fmtTime(m.ts)}</span>
+                </div>
+                <div class="b-text">${String(m.text || '').replace(/</g, '&lt;')}</div>
+              </div>
+            </div>`;
+          }).join('');
+          chatList.scrollTop = chatList.scrollHeight;
+        }
+      } catch {}
+    }
+    poll();
+    setInterval(poll, 1000);
+
+    // 60fps 精简武侠动作绘制（枪 · 剑 · 刀 · 流星锤）
+    function drawLoop(now) {
+      const t = now / 1000;
+      HEROES.forEach((h) => {
+        const cv = canvases[h.key];
+        const ctx = cv.getContext('2d');
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        const active = Boolean(lastState[h.key]?.active);
+        const cx = 48, cy = 26;
+        const p = active ? (t * 2.6) : 0;
+        const lunge = active ? Math.sin(p) * 5 : 0;
+
+        ctx.strokeStyle = active ? '#ffffff' : 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 2; ctx.lineCap = 'round';
+        // 头 + 身 + 步法
+        ctx.beginPath(); ctx.arc(cx + lunge * 0.4, cy - 11, 3.2, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx + lunge * 0.4, cy - 7.5); ctx.lineTo(cx, cy + 3);
+        ctx.moveTo(cx, cy + 3); ctx.lineTo(cx - 7 - Math.abs(lunge) * 0.4, cy + 14);
+        ctx.moveTo(cx, cy + 3); ctx.lineTo(cx + 7 + Math.abs(lunge) * 0.4, cy + 14);
+        ctx.stroke();
+
+        // 兵器：枪 / 剑 / 刀 / 流星锤
+        ctx.strokeStyle = h.color; ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        if (h.key === 'agy') { // 六合大枪
+          const tx = cx - 38 - (active ? Math.max(0, Math.sin(p)) * 12 : 0);
+          ctx.strokeStyle = '#ecc682';
+          ctx.moveTo(cx + 16, cy - 2); ctx.lineTo(tx, cy - 5); ctx.stroke();
+          ctx.fillStyle = '#ff3842'; ctx.fillRect(tx, cy - 6, 7, 3);
+        } else if (h.key === 'codex') { // 太极剑
+          const ang = active ? -0.4 + Math.sin(p) * 0.7 : -0.9;
+          ctx.strokeStyle = '#ffffff';
+          ctx.moveTo(cx + 6, cy - 3); ctx.lineTo(cx + 6 + Math.cos(ang) * 34, cy - 3 + Math.sin(ang) * 34); ctx.stroke();
+        } else if (h.key === 'gemini') { // 八卦刀
+          const ang = active ? -0.3 + Math.sin(p * 1.2) * 0.8 : -0.8;
+          ctx.strokeStyle = '#e4d4ff'; ctx.lineWidth = 3.2;
+          ctx.moveTo(cx + 5, cy - 3); ctx.quadraticCurveTo(cx + 22, cy - 10, cx + 5 + Math.cos(ang) * 32, cy - 3 + Math.sin(ang) * 32); ctx.stroke();
+        } else { // 流星锤
+          const ox = cx + 14 + (active ? Math.cos(p * 1.6) * 24 : 8);
+          const oy = cy - 4 + (active ? Math.sin(p * 1.6) * 14 : 12);
+          ctx.setLineDash([3, 2]);
+          ctx.moveTo(cx + 5, cy - 3); ctx.lineTo(ox, oy); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(ox, oy, 4, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+      requestAnimationFrame(drawLoop);
+    }
+    requestAnimationFrame(drawLoop);
+  </script>
+</body>
+</html>

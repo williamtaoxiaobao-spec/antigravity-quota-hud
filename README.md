@@ -1,48 +1,51 @@
-# Antigravity Quota HUD (macOS 右上角模型余量仪表盘)
+# 四侠协同中枢（Antigravity × Codex × Gemini × DeepSeek）
 
-一个原生、零外部依赖的 macOS 右上角毛玻璃悬浮仪表盘 + 系统菜单栏小组件，用于实时监控 **Google Antigravity** 各模型及共享额度池的剩余配额与重置倒计时。
+一套跨平台（**macOS 原生 SwiftUI 浮窗 + Windows 零依赖桌面浮窗**）的多 AI 协同指挥台与 MCP 桥接套件，支持 **左四侠竖排（枪·剑·刀·流星锤） + 右实时协作对话 + 底部直接输入指令派单（`@四侠联动` 接力）**。
 
-![Antigravity Quota HUD Preview](assets/preview.png)
+![四侠协同中枢预览](assets/preview.png)
 
-## ✨ 核心特性
+## 仓库内容
 
-- **100% 纯原生 Swift · 零外部依赖**：单文件 SwiftUI + AppKit 实现，无需 Node.js、无需 Python、无需 `npm install`，编译后体积仅约 110 KB。
-- **免改盘 · 免调试端口 · 不破签名**：只读连接本机 `~/.gemini/antigravity/daemon/hub_*.json` 回环服务拉取实时配额，**不修改 `app.asar`**、不破坏 macOS `ElectronAsarIntegrity` 与官方代码签名，客户端自动更新后依然无缝可用。
-- **双池圆环 + 全模型进度条**：
-  - 顶部双圆环卡片直观显示 **Gemini 模型池** 与 **Claude / GPT 池** 的 **5 小时限额**、**7 天周额**及精确重置倒计时。
-  - 逐一列出当前账号下全部模型系列（Gemini 4 Neon / Carbon / Argon / Hydrogen、Gemini 3.8 Flash、Claude Opus 5.5、Claude Sonnet 5.5、GPT-OSS 120B、Orchestrator 编排系列）的实时剩余百分比与三色预警条（绿 ≥60%、橙 25%–59%、红 <25%）。
-- **三种显示形态自由切换**：
-  1. **完整毛玻璃悬浮面板**：固定在屏幕右上角，支持按住空白处任意拖动位置，一键切换「单模型窗口 / 综合周池有效上限」。
-  2. **右上角迷你双圆环胶囊**：点击面板右上角 `—` 即可折叠为紧凑胶囊，不遮挡代码编辑视野。
-  3. **macOS 顶栏菜单栏常驻 (`⚡ G:xx% · C:xx%`)**：点击 `×` 可隐藏悬浮窗仅保留系统菜单栏读数；左键点菜单栏 `⚡` 随时呼出，右键打开快捷菜单。
-- **隐私脱敏保护**：底部账号邮箱默认自动脱敏显示（点击邮箱可临时切换完整/脱敏），每 45 秒自动静默刷新。
+- `QuotaHUD.swift` / `install.sh`：macOS 原生悬浮窗口（SwiftUI + AppKit，零外部依赖）
+- `windows/hud-server.mjs` / `windows/index.html` / `windows/install-windows.ps1`：Windows 10/11 零依赖桌面浮窗与一键 PowerShell 安装脚本
+- `mcp-servers/`：跨平台 Node.js MCP 桥接与遥测
+  - `codex-bridge/codex-mcp-bridge.mjs`（Codex · 太极剑）
+  - `deepseek-bridge/deepseek-mcp-bridge.mjs`（DeepSeek · 流星锤）
+  - `gemini-bridge/gemini-dispatch.mjs`（Gemini · 八卦刀）
+- `skills/`：Antigravity 协同技能规范（`codex-collab`、`gemini-collab`、`deepseek-collab`）
 
-## 🚀 一键安装与开机自启
+---
 
-系统要求：macOS 13+（已安装 Xcode Command Line Tools，即系统自带 `swiftc`）。
+## Windows 一键部署（推荐）
+
+前置条件：已安装 [Node.js 18+](https://nodejs.org/) 和 Git（如需 Codex 联动，额外安装 `npm i -g @openai/codex` 并运行 `codex login`）。
+
+在 **PowerShell** 中执行：
+
+```powershell
+git clone https://github.com/williamtaoxiaobao-spec/antigravity-quota-hud.git
+cd antigravity-quota-hud
+powershell -ExecutionPolicy Bypass -File .\windows\install-windows.ps1
+```
+
+安装脚本会自动完成：
+1. 复制 `mcp-servers` 和 `skills` 到 `%USERPROFILE%\.gemini\config\`；
+2. 自动生成 Windows 路径版 `%USERPROFILE%\.gemini\config\mcp_config.json`；
+3. 引导填入你的 `DEEPSEEK_API_KEY`（保存在本地 `.env`，不会上传 Git）；
+4. 在桌面生成 **「四侠协同中枢」** 快捷方式并自动以独立桌面窗启动（支持四边拖拽缩放、中文输入法回车派单与 `@四侠联动` 接力）。
+
+---
+
+## macOS 一键部署
 
 ```bash
-git clone https://github.com/williamtaoxiaobao-spec/antigravity-quota-hud.git antigravity-quota-hud
+git clone https://github.com/williamtaoxiaobao-spec/antigravity-quota-hud.git
 cd antigravity-quota-hud
-chmod +x install.sh uninstall.sh
 ./install.sh
 ```
 
-执行 `./install.sh` 会自动完成：
-1. 编译原生应用包至 `~/Applications/AntigravityQuotaHUD.app`（`LSUIElement` 模式，不占用 Dock 程序坞图标）；
-2. 写入 `~/Library/LaunchAgents/com.antigravity.quota-hud.plist` 配置登录自动启动；
-3. 立即在屏幕右上角与系统菜单栏启动仪表盘。
+如需配置 DeepSeek API Key，在 `~/.gemini/config/mcp-servers/deepseek-bridge/.env` 中写入：
 
-## 🧹 一键卸载
-
-```bash
-./uninstall.sh
+```env
+DEEPSEEK_API_KEY=你的密钥
 ```
-
-## 🙏 致谢
-
-本地回环守护进程发现思路参考了开源项目 [antigravity-context-viewer](https://github.com/elviscjn-cjn/antigravity-context-viewer)。
-
-## 📄 开源协议
-
-[MIT License](LICENSE)

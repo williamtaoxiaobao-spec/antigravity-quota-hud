@@ -1,6 +1,8 @@
-# Compiled macOS bundles & binaries
-*.app/
-AntigravityQuotaHUD
 .DS_Store
-*.swp
-*~
+*.app
+*.log
+.env
+*.env.local
+live_state.json
+collab_feed.jsonl
+windows/start-hud.bat
